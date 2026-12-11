@@ -413,9 +413,12 @@ ApplicationWindow {
                 window.statusText = workspace.buildSummary
         }
         function onRootPathChanged() {
-            // Show something right away when the project has no PDF yet.
-            if (controller.livePreview && workspace.pdfUrl.length === 0)
-                liveTimer.restart()
+            // Show something right away when the project has no PDF yet (checked after
+            // openFolder() has looked for an existing PDF).
+            Qt.callLater(() => {
+                if (controller.livePreview && workspace.pdfUrl.length === 0)
+                    liveTimer.restart()
+            })
         }
         function onPdfSerialChanged() {
             if (workspace.liveBuild && window.lastEditTime > 0) {

@@ -182,6 +182,39 @@ QtObject {
                 window.syncFromPdf(0, 200, 140)
                 return 50
             },
+            // ── PDF view (needs QtQuick.Pdf) ──
+            () => {
+                const v = previewPane.view
+                check("pdf view loaded", v !== null)
+                if (!v)
+                    return 10
+                check("pdf view shows current pdf", v.ready && v.shown.source.toString() === workspace.pdfUrl,
+                      (v.shown ? v.shown.source : "none") + " vs " + workspace.pdfUrl)
+                check("one delegate per page", v.pageCount >= 1 && v.count === v.pageCount,
+                      v.count + " / " + v.pageCount)
+                check("fit to width", Math.abs(v.renderScale * v.maxPageWidthPt - (v.width - 2 * v.sideMargin)) < 1,
+                      v.renderScale + " " + v.width)
+                const main = workspace.mainFile
+                check("forward search marks the line", window.syncToPdf(main, 16, false) && v.markPage === 0)
+                shot("sync")
+                const r = JSON.parse(workspace.forwardSearch(main, 16))[0]
+                editor().goToLine(1, 1)
+                v.pageClicked(0, r.x + 20, r.y + r.height / 2)
+                return 50
+            },
+            () => {
+                check("clicking the pdf jumps to the source", editor().cursorLine === 16
+                      && workspace.tabPath(workspace.currentId) === workspace.mainFile, String(editor().cursorLine))
+                const v = previewPane.view
+                previewPane.setZoom(2)
+                check("zoom changes scale", v && Math.abs(v.renderScale - 2) < 0.001)
+                return 600
+            },
+            () => {
+                shot("zoom")
+                previewPane.fitToWidth = true
+                return 50
+            },
             // ── M4: completion ──
             () => {
                 workspace.refreshOutline()
@@ -278,6 +311,13 @@ QtObject {
             timer.interval = Math.max(1, result)
         }
         timer.start()
+    }
+
+    // Extra screenshot next to TEXIO_SCREENSHOT (out.png → out-<name>.png).
+    function shot(name) {
+        const path = controller.screenshotPath
+        if (path.length > 0)
+            grabber.grab(window, path.replace(/\.png$/, "-" + name + ".png"))
     }
 
     property int serialBefore: 0
