@@ -7,9 +7,28 @@ import texio
 Rectangle {
     id: root
 
+    property string diagnosticsJson: "[]"
+    property string log: ""
+    property alias currentIndex: tabs.currentIndex
+    readonly property var problems: {
+        try {
+            return JSON.parse(diagnosticsJson)
+        } catch (e) {
+            return []
+        }
+    }
+
     signal closeRequested()
+    signal problemActivated(string path, int line)
 
     color: Theme.contentBackground
+
+    function severityIcon(s) {
+        return s === "error" ? "x-circle" : "alert-triangle"
+    }
+    function severityColor(s) {
+        return s === "error" ? Theme.error : s === "warning" ? Theme.warning : Theme.textTertiary
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -30,10 +49,10 @@ Rectangle {
 
                 SegmentedControl {
                     id: tabs
-                    Layout.preferredWidth: 200
+                    Layout.preferredWidth: 220
                     implicitHeight: Theme.controlSmall + 2
                     model: [
-                        { icon: "alert-triangle", text: qsTr("Problems") },
+                        { icon: "alert-triangle", text: root.problems.length > 0 ? qsTr("Problems %1").arg(root.problems.length) : qsTr("Problems") },
                         { icon: "terminal", text: qsTr("Log") }
                     ]
                 }
@@ -54,7 +73,59 @@ Rectangle {
             currentIndex: tabs.currentIndex
 
             Item {
+                ListView {
+                    id: problemList
+                    anchors.fill: parent
+                    clip: true
+                    model: root.problems
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    topMargin: Theme.space1
+                    bottomMargin: Theme.space1
+
+                    delegate: Rectangle {
+                        id: row
+                        required property var modelData
+                        required property int index
+                        width: problemList.width
+                        height: 28
+                        color: hover.hovered ? Theme.fillHover : "transparent"
+
+                        HoverHandler { id: hover }
+                        TapHandler {
+                            onTapped: if (row.modelData.path.length > 0)
+                                root.problemActivated(row.modelData.path, row.modelData.line)
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Theme.space3
+                            anchors.rightMargin: Theme.space3
+                            spacing: Theme.space2
+
+                            Icon {
+                                glyph: root.severityIcon(row.modelData.severity)
+                                color: root.severityColor(row.modelData.severity)
+                                size: 14
+                            }
+                            UiText {
+                                Layout.fillWidth: true
+                                text: row.modelData.message
+                                elide: Text.ElideRight
+                                font.pixelSize: Theme.sizeCallout
+                            }
+                            UiText {
+                                visible: row.modelData.display.length > 0
+                                text: row.modelData.display + (row.modelData.line > 0 ? ":" + row.modelData.line : "")
+                                font.pixelSize: Theme.sizeSubheadline
+                                font.features: { "tnum": 1 }
+                                color: Theme.textSecondary
+                            }
+                        }
+                    }
+                }
                 EmptyState {
+                    visible: root.problems.length === 0
                     anchors.centerIn: parent
                     iconName: "check-circle"
                     iconColor: Theme.success
@@ -63,7 +134,25 @@ Rectangle {
                 }
             }
             Item {
+                ScrollView {
+                    anchors.fill: parent
+                    visible: root.log.length > 0
+                    TextArea {
+                        readOnly: true
+                        text: root.log
+                        selectByMouse: true
+                        wrapMode: TextEdit.NoWrap
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.sizeCallout
+                        color: Theme.textSecondary
+                        selectionColor: Theme.editorSelection
+                        background: null
+                        leftPadding: Theme.space3
+                        topPadding: Theme.space2
+                    }
+                }
                 EmptyState {
+                    visible: root.log.length === 0
                     anchors.centerIn: parent
                     iconName: "terminal"
                     title: qsTr("No build log")

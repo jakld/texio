@@ -19,7 +19,10 @@ Rectangle {
     signal togglePreview()
     signal toggleBottomPanel()
     signal liveToggled(bool on)
+    property bool building: false
+
     signal buildRequested()
+    signal cancelRequested()
     signal engineRequested()
     signal searchSubmitted(string text)
 
@@ -79,9 +82,12 @@ Rectangle {
         PushButton {
             Layout.leftMargin: Theme.space2
             prominent: true
-            iconName: "play"
-            text: qsTr("Build")
-            onClicked: root.buildRequested()
+            iconName: root.building ? "x" : "play"
+            text: root.building ? qsTr("Stop") : qsTr("Build")
+            onClicked: root.building ? root.cancelRequested() : root.buildRequested()
+            ToolTip.visible: hovered
+            ToolTip.text: root.building ? qsTr("Stop the build (Ctrl+Shift+B)") : qsTr("Save and build (Ctrl+B)")
+            ToolTip.delay: 700
         }
 
         Hairline {

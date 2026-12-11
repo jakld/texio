@@ -102,6 +102,23 @@ ApplicationWindow {
         }
     }
 
+    // Saves open files and runs a full build (latexmk / tectonic) of the root document.
+    function build() {
+        editorPane.flushAll()
+        workspace.saveAll()
+        workspace.build(controller.engine)
+    }
+
+    function buildStateColor(state) {
+        switch (state) {
+        case "running": return Theme.accent
+        case "warnings": return Theme.warning
+        case "errors":
+        case "failed": return Theme.error
+        default: return Theme.success
+        }
+    }
+
     function openPathAt(path, line) {
         const id = workspace.openFile(path)
         if (id > 0)
@@ -203,18 +220,21 @@ ApplicationWindow {
         }
     }
 
-    // Dev aid: TEXIO_SCREENSHOT=path renders the window, saves it and quits.
+    // Dev aid: TEXIO_SCREENSHOT=path renders the window, saves it and quits
+    // (with TEXIO_SELFTEST: after the self-test, showing its final state).
+    function saveScreenshot(exitCode) {
+        const started = rootLayout.grabToImage(result => {
+            result.saveToFile(controller.screenshotPath)
+            Qt.exit(exitCode)
+        })
+        if (!started)
+            Qt.exit(exitCode)
+    }
+
     Timer {
-        running: controller.screenshotPath.length > 0
+        running: controller.screenshotPath.length > 0 && !controller.selfTest
         interval: 1500
-        onTriggered: {
-            const started = rootLayout.grabToImage(result => {
-                result.saveToFile(controller.screenshotPath)
-                Qt.quit()
-            })
-            if (!started)
-                Qt.quit()
-        }
+        onTriggered: window.saveScreenshot(0)
     }
 
     Loader {
@@ -244,7 +264,9 @@ ApplicationWindow {
             onToggleBottomPanel: window.bottomPanelVisible = !window.bottomPanelVisible
             onLiveToggled: on => { controller.livePreview = on; controller.saveSettings() }
             onEngineRequested: window.cycleEngine()
-            onBuildRequested: window.statusText = qsTr("Building is not implemented yet (milestone M2)")
+            building: workspace.building
+            onBuildRequested: window.build()
+            onCancelRequested: workspace.cancelBuild()
             onSearchSubmitted: text => editorPane.openFind(false, text)
         }
 
@@ -290,15 +312,22 @@ ApplicationWindow {
                         onEdited: outlineTimer.restart()
                     }
                     PreviewPane {
+                        id: previewPane
                         visible: window.previewVisible
                         live: controller.livePreview
+                        busy: workspace.building
+                        source: workspace.pdfUrl
                         SplitView.preferredWidth: Math.round(mainSplit.width * 0.42)
                         SplitView.minimumWidth: 280
                     }
                 }
 
                 BottomPanel {
+                    id: bottomPanel
                     visible: window.bottomPanelVisible
+                    diagnosticsJson: workspace.diagnosticsJson
+                    log: workspace.buildLog
+                    onProblemActivated: (path, line) => window.openPathAt(path, Math.max(1, line))
                     SplitView.preferredHeight: 180
                     SplitView.minimumHeight: 110
                     onCloseRequested: window.bottomPanelVisible = false
@@ -312,6 +341,7 @@ ApplicationWindow {
             column: editorPane.cursorColumn
             engineLabel: window.engineLabel
             statusText: window.statusText
+            statusColor: window.buildStateColor(workspace.buildState)
         }
     }
 
@@ -320,6 +350,21 @@ ApplicationWindow {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.statusBarHeight + Theme.space4
+    }
+
+    Connections {
+        target: workspace
+        function onBuildSummaryChanged() {
+            if (workspace.buildSummary.length > 0)
+                window.statusText = workspace.buildSummary
+        }
+        function onBuildStateChanged() {
+            // Surface problems after a failed build, like other LaTeX editors do.
+            if (workspace.buildState === "errors" || workspace.buildState === "failed") {
+                window.bottomPanelVisible = true
+                bottomPanel.currentIndex = workspace.errorCount > 0 || workspace.buildLog.length === 0 ? 0 : 1
+            }
+        }
     }
 
     Timer {
@@ -342,7 +387,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+H"; onActivated: editorPane.openFind(true) }
     Shortcut { sequence: "Ctrl+Tab"; onActivated: window.cycleTab(1) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: window.cycleTab(-1) }
-    Shortcut { sequence: "Ctrl+B"; onActivated: window.statusText = qsTr("Building is not implemented yet (milestone M2)") }
+    Shortcut { sequence: "Ctrl+B"; onActivated: window.build() }
+    Shortcut { sequence: "Ctrl+Shift+B"; enabled: workspace.building; onActivated: workspace.cancelBuild() }
     Shortcut { sequence: "Ctrl+Alt+S"; onActivated: window.sidebarVisible = !window.sidebarVisible }
     Shortcut { sequence: "Ctrl+J"; onActivated: window.bottomPanelVisible = !window.bottomPanelVisible }
     Shortcut { sequence: "Ctrl+Alt+P"; onActivated: window.previewVisible = !window.previewVisible }

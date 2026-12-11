@@ -51,6 +51,7 @@ jobs:
           host: ${{ matrix.qt_host }}
           target: desktop
           arch: ${{ matrix.qt_arch }}
+          modules: qtpdf
           cache: true
       - name: Build
         shell: bash

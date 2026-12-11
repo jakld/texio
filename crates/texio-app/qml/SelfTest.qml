@@ -84,6 +84,44 @@ QtObject {
                 workspace.closeTab(workspace.currentId)
                 check("closing tab returns to main.tex", workspace.tabTitle(workspace.currentId) === "main.tex")
                 return 100
+            },
+            // ── M2: full build ──
+            () => {
+                window.build()
+                check("build starts", workspace.building)
+                return { until: () => !workspace.building, timeout: 60000 }
+            },
+            () => {
+                check("build succeeds", workspace.buildState === "ok" || workspace.buildState === "warnings",
+                      workspace.buildState + " / " + workspace.buildSummary)
+                check("pdf shown", workspace.pdfUrl.length > 0, workspace.pdfUrl)
+                check("log captured", workspace.buildLog.indexOf("Output written") >= 0)
+                check("bibliography resolved", workspace.buildLog.indexOf("Citation") < 0
+                      || workspace.buildLog.indexOf("undefined") < 0)
+                const e = editor()
+                e.goToLine(16, 1)
+                e.textEdit.insert(e.textEdit.cursorPosition, "\\nosuchmacro ")
+                window.build()
+                return { until: () => !workspace.building, timeout: 60000 }
+            },
+            () => {
+                check("error build reports errors", workspace.buildState === "errors" || workspace.buildState === "failed",
+                      workspace.buildState)
+                const problems = JSON.parse(workspace.diagnosticsJson)
+                const err = problems.find(p => p.severity === "error")
+                check("error has file and line", err !== undefined && err.display === "main.tex" && err.line === 16,
+                      JSON.stringify(err))
+                check("problems panel shown", window.bottomPanelVisible)
+                const e = editor()
+                e.goToLine(1, 1)
+                bottomPanel.problemActivated(err.path, err.line)
+                return 100
+            },
+            () => {
+                check("problem jumps to line", editor().cursorLine === 16, String(editor().cursorLine))
+                editor().textEdit.undo()
+                editor().flush()
+                return 50
             }
         ]
         // let the window finish opening the project first
@@ -94,21 +132,46 @@ QtObject {
     function next() {
         if (index >= steps.length) {
             console.log(failures === 0 ? "SELFTEST OK" : "SELFTEST FAILED (" + failures + ")")
-            Qt.exit(failures === 0 ? 0 : 1)
+            if (controller.screenshotPath.length > 0)
+                window.saveScreenshot(failures === 0 ? 0 : 1)
+            else
+                Qt.exit(failures === 0 ? 0 : 1)
             return
         }
-        let delay = 0
+        let result = 0
         try {
-            delay = steps[index]() || 0
+            result = steps[index]() || 0
         } catch (err) {
             check("step " + (index + 1) + " threw", false, String(err))
         }
         index++
-        timer.interval = Math.max(1, delay)
+        if (typeof result === "object") {
+            waitUntil = result.until
+            waitDeadline = Date.now() + (result.timeout || 10000)
+            timer.interval = 100
+        } else {
+            waitUntil = null
+            timer.interval = Math.max(1, result)
+        }
         timer.start()
     }
 
+    property var waitUntil: null
+    property real waitDeadline: 0
+
+    function tick() {
+        if (waitUntil !== null && !waitUntil()) {
+            if (Date.now() < waitDeadline) {
+                timer.start()
+                return
+            }
+            check("step " + index + " timed out", false)
+        }
+        waitUntil = null
+        next()
+    }
+
     property Timer timer: Timer {
-        onTriggered: test.next()
+        onTriggered: test.tick()
     }
 }

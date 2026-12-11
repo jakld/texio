@@ -26,6 +26,7 @@ const QML_FILES: &[&str] = &[
     "qml/views/EditorView.qml",
     "qml/views/FindBar.qml",
     "qml/views/PreviewPane.qml",
+    "qml/views/PdfView.qml",
     "qml/views/BottomPanel.qml",
     "qml/views/StatusBar.qml",
 ];

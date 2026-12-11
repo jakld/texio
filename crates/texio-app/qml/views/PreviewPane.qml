@@ -3,24 +3,29 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import texio
 
-// PDF preview. Rendering via pdfium arrives in M2, live updates in M3.
+// PDF preview: toolbar (zoom, page, live badge) above the continuous page view.
 Rectangle {
     id: root
 
+    property url source
+    property bool live: true
+    property bool busy: false
     property real zoom: 1.0
     property bool fitToWidth: true
-    property bool live: true
-    // No PDF rendering yet (M2); until then only the empty state is shown.
-    property bool hasDocument: false
-    readonly property real pageWidthPt: 595
-    readonly property real pageHeightPt: 842
-    readonly property real effectiveZoom: fitToWidth
-        ? Math.max(0.1, (pageArea.width - 2 * Theme.space6) / pageWidthPt)
-        : zoom
+    readonly property bool hasDocument: source.toString().length > 0
+    readonly property var view: viewLoader.item
+    readonly property real effectiveZoom: view ? view.renderScale : zoom
+
+    signal pageClicked(int page, real x, real y)
 
     function setZoom(z) {
         zoom = Math.min(4, Math.max(0.25, z))
         fitToWidth = false
+    }
+
+    function scrollToPoint(page, yPt) {
+        if (view)
+            view.scrollToPoint(page, yPt)
     }
 
     color: Theme.canvasBackground
@@ -68,6 +73,15 @@ Rectangle {
                     onClicked: root.fitToWidth = true
                 }
 
+                UiText {
+                    Layout.leftMargin: Theme.space3
+                    visible: root.view !== null && root.view.pageCount > 0
+                    text: root.view ? qsTr("Page %1 of %2").arg(Math.max(1, root.view.currentPage + 1)).arg(root.view.pageCount) : ""
+                    font.pixelSize: Theme.sizeCallout
+                    font.features: { "tnum": 1 }
+                    color: Theme.textSecondary
+                }
+
                 Item { Layout.fillWidth: true }
 
                 Rectangle {
@@ -81,11 +95,19 @@ Rectangle {
                         anchors.centerIn: parent
                         spacing: Theme.space1 + 2
                         Rectangle {
+                            id: liveDot
                             anchors.verticalCenter: parent.verticalCenter
                             width: 6
                             height: 6
                             radius: 3
                             color: Theme.accent
+                            SequentialAnimation on opacity {
+                                running: root.busy && !Theme.reduceMotion
+                                loops: Animation.Infinite
+                                onRunningChanged: if (!running) liveDot.opacity = 1
+                                NumberAnimation { to: 0.25; duration: 450; easing.type: Easing.InOutQuad }
+                                NumberAnimation { to: 1; duration: 450; easing.type: Easing.InOutQuad }
+                            }
                         }
                         UiText {
                             text: qsTr("Live")
@@ -99,36 +121,31 @@ Rectangle {
         }
         Hairline { Layout.fillWidth: true }
 
-        Flickable {
-            id: pageArea
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            contentWidth: root.hasDocument ? Math.max(width, page.width + 2 * Theme.space6) : width
-            contentHeight: root.hasDocument ? page.height + 2 * Theme.space6 : height
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
-            ScrollBar.horizontal: ScrollBar {}
 
-            EmptyState {
-                visible: !root.hasDocument
-                anchors.centerIn: parent
-                iconName: "file-text"
-                title: qsTr("No preview yet")
-                message: qsTr("The PDF appears here after the first build.")
+            Loader {
+                id: viewLoader
+                anchors.fill: parent
+                active: root.hasDocument
+                source: "PdfView.qml"
+                onLoaded: {
+                    item.source = Qt.binding(() => root.source)
+                    item.zoom = Qt.binding(() => root.zoom)
+                    item.fitToWidth = Qt.binding(() => root.fitToWidth)
+                    item.pageClicked.connect(root.pageClicked)
+                }
             }
 
-            // Page frame for the PDF (M2). Paper stays white in dark mode, like the PDF itself.
-            Rectangle {
-                id: page
-                visible: root.hasDocument
-                x: Math.max(Theme.space6, (pageArea.width - width) / 2)
-                y: Theme.space6
-                width: root.pageWidthPt * root.effectiveZoom
-                height: root.pageHeightPt * root.effectiveZoom
-                color: "#FFFFFF"
-                border.width: Theme.hairline
-                border.color: Theme.separator
+            EmptyState {
+                visible: !root.hasDocument || viewLoader.status === Loader.Error
+                anchors.centerIn: parent
+                iconName: "file-text"
+                title: viewLoader.status === Loader.Error ? qsTr("PDF viewer unavailable") : qsTr("No preview yet")
+                message: viewLoader.status === Loader.Error
+                    ? qsTr("The QtQuick.Pdf module is missing. On Debian/Ubuntu install qml6-module-qtquick-pdf.")
+                    : qsTr("The PDF appears here after the first build.")
             }
         }
     }

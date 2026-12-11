@@ -659,6 +659,7 @@ dependencies = [
 name = "texio-app"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "cxx",
  "cxx-qt",
  "cxx-qt-build",
@@ -676,6 +677,8 @@ name = "texio-build"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "serde",
+ "tempfile",
  "texio-core",
 ]
 

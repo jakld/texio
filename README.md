@@ -46,7 +46,7 @@ you while you type.
 
 ```bash
 sudo apt install qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qmake6 \
-  qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates \
+  qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-pdf \
   qt6-svg-plugins libgl-dev
 ```
 

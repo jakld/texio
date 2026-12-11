@@ -34,6 +34,20 @@ pub mod qobject {
         #[qproperty(i32, current_id, cxx_name = "currentId")]
         /// Bumped whenever tab titles or dirty flags change.
         #[qproperty(i32, revision)]
+        // ── Build state (see build_ops.rs) ──
+        #[qproperty(bool, building)]
+        /// "idle" | "running" | "ok" | "warnings" | "errors" | "failed"
+        #[qproperty(QString, build_state, cxx_name = "buildState")]
+        #[qproperty(QString, build_summary, cxx_name = "buildSummary")]
+        /// PDF to display (a private copy, so TeX can rewrite the original meanwhile).
+        #[qproperty(QString, pdf_url, cxx_name = "pdfUrl")]
+        /// Bumped for every new PDF.
+        #[qproperty(i32, pdf_serial, cxx_name = "pdfSerial")]
+        #[qproperty(QString, diagnostics_json, cxx_name = "diagnosticsJson")]
+        #[qproperty(QString, build_log, cxx_name = "buildLog")]
+        #[qproperty(i32, error_count, cxx_name = "errorCount")]
+        #[qproperty(i32, warning_count, cxx_name = "warningCount")]
+        #[qproperty(i32, build_millis, cxx_name = "buildMillis")]
         type Workspace = super::WorkspaceRust;
 
         #[qinvokable]
@@ -130,6 +144,14 @@ pub mod qobject {
         #[cxx_name = "displayPath"]
         fn display_path(self: &Workspace, path: &QString) -> QString;
 
+        /// Full build (latexmk / tectonic) of the current root document.
+        #[qinvokable]
+        fn build(self: Pin<&mut Workspace>, engine: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "cancelBuild"]
+        fn cancel_build(self: Pin<&mut Workspace>);
+
         #[qsignal]
         #[cxx_name = "tabOpened"]
         fn tab_opened(self: Pin<&mut Workspace>, id: i32);
@@ -161,6 +183,19 @@ pub struct WorkspaceRust {
     outline_json: QString,
     current_id: i32,
     revision: i32,
+    building: bool,
+    build_state: QString,
+    build_summary: QString,
+    pdf_url: QString,
+    pdf_serial: i32,
+    diagnostics_json: QString,
+    build_log: QString,
+    error_count: i32,
+    warning_count: i32,
+    build_millis: i32,
+    pub(crate) build: crate::build_ops::BuildState,
+    /// SyncTeX data of the PDF on screen.
+    pub(crate) synctex_file: Option<PathBuf>,
 
     pub(crate) root: Option<PathBuf>,
     expanded: HashSet<PathBuf>,
@@ -180,6 +215,18 @@ impl Default for WorkspaceRust {
             outline_json: QString::from("[]"),
             current_id: 0,
             revision: 0,
+            building: false,
+            build_state: QString::from("idle"),
+            build_summary: QString::default(),
+            pdf_url: QString::default(),
+            pdf_serial: 0,
+            diagnostics_json: QString::from("[]"),
+            build_log: QString::default(),
+            error_count: 0,
+            warning_count: 0,
+            build_millis: 0,
+            build: Default::default(),
+            synctex_file: None,
             root: None,
             expanded: HashSet::new(),
             docs: Vec::new(),
@@ -296,6 +343,7 @@ impl qobject::Workspace {
             self.as_mut().open_file(&qs(&main.to_string_lossy()));
         }
         self.as_mut().refresh_outline();
+        self.as_mut().show_existing_pdf();
         true
     }
 

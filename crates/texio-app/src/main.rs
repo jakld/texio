@@ -1,3 +1,4 @@
+mod build_ops;
 mod controller;
 mod highlight_bridge;
 mod workspace;

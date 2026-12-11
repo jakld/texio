@@ -31,6 +31,17 @@ impl From<EngineChoice> for Engine {
 }
 
 impl Engine {
+    /// Parses a settings name ("pdflatex", "xelatex", "lualatex", "tectonic").
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "pdflatex" => Some(Engine::Pdflatex),
+            "xelatex" => Some(Engine::Xelatex),
+            "lualatex" => Some(Engine::Lualatex),
+            "tectonic" => Some(Engine::Tectonic),
+            _ => None,
+        }
+    }
+
     /// Name of the TeX engine binary (for Tectonic, the tectonic binary itself).
     pub fn binary(self) -> &'static str {
         match self {
@@ -59,6 +70,7 @@ impl Engine {
                     "-X".into(),
                     "compile".into(),
                     "--synctex".into(),
+                    "--keep-logs".into(),
                     "--keep-intermediates".into(),
                     "--outdir".into(),
                     out,
