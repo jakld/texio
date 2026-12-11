@@ -29,6 +29,8 @@ pub mod qobject {
         #[qproperty(QString, screenshot_path, cxx_name = "screenshotPath")]
         /// Dev aid: env `TEXIO_SELFTEST=1` runs the scripted UI self-test and exits.
         #[qproperty(bool, self_test, cxx_name = "selfTest")]
+        /// Which self-test runs: the value of `TEXIO_SELFTEST` (`1` or `thesis`).
+        #[qproperty(QString, self_test_suite, cxx_name = "selfTestSuite")]
         /// Folder or file given on the command line (`texio <path>`), absolute.
         #[qproperty(QString, startup_path, cxx_name = "startupPath")]
         type AppController = super::AppControllerRust;
@@ -56,6 +58,7 @@ pub struct AppControllerRust {
     screenshot_path: QString,
     startup_path: QString,
     self_test: bool,
+    self_test_suite: QString,
     settings: Settings,
 }
 
@@ -118,6 +121,9 @@ impl Default for AppControllerRust {
                     .as_str(),
             ),
             self_test: std::env::var_os("TEXIO_SELFTEST").is_some(),
+            self_test_suite: QString::from(
+                std::env::var("TEXIO_SELFTEST").unwrap_or_default().as_str(),
+            ),
             settings,
         }
     }

@@ -35,6 +35,8 @@ pub struct Settings {
     pub engine: EngineChoice,
     /// Folder that was open when texio was last closed.
     pub last_folder: Option<std::path::PathBuf>,
+    /// Main file chosen by hand per project folder (folder path → main file path).
+    pub main_files: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             live_debounce_ms: 250,
             engine: EngineChoice::Pdflatex,
             last_folder: None,
+            main_files: Default::default(),
         }
     }
 }

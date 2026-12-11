@@ -23,6 +23,11 @@ QtObject {
 
     // Each step runs after the previous one; a step may return a delay in ms.
     function run() {
+        if (controller.selfTestSuite === "thesis") {
+            steps = thesisSteps()
+            next()
+            return
+        }
         steps = [
             () => {
                 check("project opened", workspace.rootPath.length > 0, workspace.rootPath)
@@ -284,6 +289,70 @@ QtObject {
         // let the window finish opening the project first
         timer.interval = 500
         timer.start()
+    }
+
+    // TEXIO_SELFTEST=thesis on a copy of tests/fixtures/thesis-project, opened at its top
+    // folder: the root document (docs/thesis.tex, preamble in an \input file, Makefile) is
+    // found two levels down; the full build runs biber, makeglossaries and the PSTricks
+    // drawings; the live preview reuses their results and a precompiled preamble.
+    function thesisSteps() {
+        return [
+            () => ({ until: () => workspace.mainFile.length > 0 && editor() !== null, timeout: 15000 }),
+            () => {
+                check("main file found in subfolder", workspace.mainFile.endsWith("/docs/thesis.tex"), workspace.mainFile)
+                check("root document open", workspace.tabTitle(workspace.currentId) === "thesis.tex")
+                const outline = JSON.parse(workspace.outlineJson).map(e => e.title)
+                check("outline follows \\input into chapters", outline.indexOf("Einleitung") >= 0 && outline.indexOf("Abbildungen") >= 0,
+                      JSON.stringify(outline))
+                // the preamble file is not mistaken for a root document
+                workspace.openFile(workspace.rootPath + "/docs/preambel.tex")
+                return 300
+            },
+            () => {
+                const outline = JSON.parse(workspace.outlineJson).map(e => e.title)
+                check("preamble file keeps the main document as root", outline.indexOf("Einleitung") >= 0,
+                      JSON.stringify(outline))
+                return 50
+            },
+            () => {
+                window.build()
+                check("full build starts", workspace.building)
+                return { until: () => !workspace.building, timeout: 180000 }
+            },
+            () => {
+                const problems = JSON.parse(workspace.diagnosticsJson)
+                check("full build succeeds", workspace.buildState === "ok" || workspace.buildState === "warnings",
+                      workspace.buildState + " / " + workspace.buildSummary)
+                check("no errors", workspace.errorCount === 0, workspace.diagnosticsJson)
+                check("citations, glossary and drawings resolved", workspace.buildLog.indexOf("undefined") < 0,
+                      workspace.buildLog.split("\n").filter(l => l.indexOf("undefined") >= 0).join(" | "))
+                check("pdf shown", workspace.pdfUrl.length > 0)
+                shot("full")
+                const intro = workspace.openFile(workspace.rootPath + "/docs/chapters/intro.tex")
+                check("chapter opens", intro > 0)
+                return 300
+            },
+            () => {
+                controller.livePreview = true
+                serialBefore = workspace.pdfSerial
+                const e = editor()
+                e.goToLine(2, 1)
+                e.textEdit.insert(e.textEdit.cursorPosition, "Live bearbeitet: ")
+                return { until: () => workspace.pdfSerial > serialBefore && !workspace.previewing, timeout: 120000 }
+            },
+            () => {
+                check("live build updates preview", workspace.liveBuild && workspace.pdfSerial > serialBefore)
+                check("live build is clean", workspace.errorCount === 0, workspace.diagnosticsJson)
+                check("live build keeps references", workspace.buildLog.indexOf("undefined") < 0,
+                      workspace.buildLog.split("\n").filter(l => l.indexOf("undefined") >= 0).join(" | "))
+                check("live build used the preamble format", workspace.buildLog.indexOf("preloaded format=thesis") >= 0)
+                const items = (JSON.parse(workspace.complete("Über \\acrshort{t") || "{}").items || [])
+                check("glossary keys complete", items.some(i => i.label === "tcp" && i.kind === "glossary"),
+                      JSON.stringify(items.map(i => i.label)))
+                shot("live")
+                return 100
+            },
+        ]
     }
 
     function next() {

@@ -11,6 +11,7 @@ rust-version.workspace = true
 texio-core.workspace = true
 blake3.workspace = true
 serde.workspace = true
+png = "0.18"
 
 [dev-dependencies]
 tempfile.workspace = true

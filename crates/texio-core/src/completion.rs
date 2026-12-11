@@ -19,6 +19,8 @@ pub enum Kind {
     Environment,
     Label,
     Citation,
+    /// An entry of the `glossaries` package (acronym or glossary term).
+    Glossary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,6 +52,8 @@ pub struct ProjectIndex {
     /// user-defined commands (name without backslash) → argument count
     pub commands: BTreeMap<String, u32>,
     pub environments: Vec<String>,
+    /// glossary entry / acronym key → "short – long" or the entry's name
+    pub glossary: BTreeMap<String, String>,
 }
 
 const MAX_DEPTH: usize = 16;
@@ -57,10 +61,14 @@ const MAX_ITEMS: usize = 60;
 
 /// Common commands: (name, arguments). Arguments get `{}` placeholders.
 const COMMANDS: &[(&str, u32)] = &[
+    ("acrfull", 1),
+    ("acrlong", 1),
+    ("acrshort", 1),
     ("addbibresource", 1),
     ("alpha", 0),
     ("appendix", 0),
     ("author", 1),
+    ("autocite", 1),
     ("autoref", 1),
     ("begin", 1),
     ("beta", 0),
@@ -77,12 +85,12 @@ const COMMANDS: &[(&str, u32)] = &[
     ("citep", 1),
     ("citet", 1),
     ("clearpage", 0),
-    ("cref", 1),
     ("Cref", 1),
+    ("cref", 1),
     ("date", 1),
     ("ddots", 0),
-    ("delta", 0),
     ("Delta", 0),
+    ("delta", 0),
     ("documentclass", 1),
     ("dots", 0),
     ("emph", 1),
@@ -92,23 +100,28 @@ const COMMANDS: &[(&str, u32)] = &[
     ("eta", 0),
     ("footnote", 1),
     ("frac", 2),
-    ("gamma", 0),
     ("Gamma", 0),
+    ("gamma", 0),
     ("geq", 0),
+    ("Gls", 1),
+    ("gls", 1),
+    ("Glspl", 1),
+    ("glspl", 1),
     ("hfill", 0),
     ("hline", 0),
     ("href", 2),
     ("hspace", 1),
     ("in", 0),
-    ("includegraphics", 1),
     ("include", 1),
+    ("includegraphics", 1),
+    ("includepdf", 1),
     ("infty", 0),
     ("input", 1),
     ("int", 0),
     ("item", 0),
     ("label", 1),
-    ("lambda", 0),
     ("Lambda", 0),
+    ("lambda", 0),
     ("langle", 0),
     ("LaTeX", 0),
     ("ldots", 0),
@@ -116,6 +129,9 @@ const COMMANDS: &[(&str, u32)] = &[
     ("leq", 0),
     ("lim", 0),
     ("linewidth", 0),
+    ("lstinline", 1),
+    ("lstinputlisting", 1),
+    ("makeglossaries", 0),
     ("maketitle", 0),
     ("mathbb", 1),
     ("mathbf", 1),
@@ -125,24 +141,31 @@ const COMMANDS: &[(&str, u32)] = &[
     ("mu", 0),
     ("nabla", 0),
     ("neq", 0),
+    ("newacronym", 3),
     ("newcommand", 2),
+    ("newglossaryentry", 2),
     ("newpage", 0),
     ("noindent", 0),
     ("nu", 0),
-    ("omega", 0),
+    ("num", 1),
     ("Omega", 0),
+    ("omega", 0),
     ("operatorname", 1),
+    ("pageref", 1),
     ("paragraph", 1),
     ("parencite", 1),
     ("partial", 0),
-    ("phi", 0),
     ("Phi", 0),
-    ("pi", 0),
+    ("phi", 0),
     ("Pi", 0),
-    ("pageref", 1),
+    ("pi", 0),
+    ("printbibliography", 0),
+    ("printglossaries", 0),
+    ("printglossary", 0),
     ("prod", 0),
     ("psi", 0),
     ("qquad", 0),
+    ("qty", 2),
     ("quad", 0),
     ("rangle", 0),
     ("ref", 1),
@@ -150,8 +173,10 @@ const COMMANDS: &[(&str, u32)] = &[
     ("rho", 0),
     ("right", 0),
     ("section", 1),
-    ("sigma", 0),
+    ("SI", 2),
+    ("si", 1),
     ("Sigma", 0),
+    ("sigma", 0),
     ("smallskip", 0),
     ("sqrt", 1),
     ("subparagraph", 1),
@@ -168,12 +193,13 @@ const COMMANDS: &[(&str, u32)] = &[
     ("textsc", 1),
     ("texttt", 1),
     ("textwidth", 0),
-    ("theta", 0),
     ("Theta", 0),
+    ("theta", 0),
     ("times", 0),
     ("title", 1),
     ("to", 0),
     ("underline", 1),
+    ("unit", 1),
     ("url", 1),
     ("usepackage", 1),
     ("varepsilon", 0),
@@ -238,6 +264,51 @@ const REF_COMMANDS: &[&str] = &[
     "vref",
     "labelcref",
 ];
+
+/// Up to `n` consecutive `{…}` groups at the start of `s`.
+fn groups(mut s: &str, n: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        let Some(g) = group(s) else { break };
+        out.push(g);
+        let t = s.trim_start();
+        s = &t[g.len() + 2..];
+    }
+    out
+}
+
+/// Commands of the `glossaries` package whose argument is an entry key (`\gls{api}`).
+fn is_glossary_command(name: &str) -> bool {
+    let base = name.strip_suffix("pl").unwrap_or(name);
+    matches!(
+        base.to_ascii_lowercase().as_str(),
+        "gls"
+            | "glstext"
+            | "glsfirst"
+            | "glsname"
+            | "glssymbol"
+            | "glsdesc"
+            | "glsentryname"
+            | "glsentrytext"
+            | "glsentrydesc"
+            | "glsentryshort"
+            | "glsentrylong"
+            | "glslink"
+            | "glsadd"
+            | "glsreset"
+            | "glsunset"
+            | "acrshort"
+            | "acrlong"
+            | "acrfull"
+            | "acs"
+            | "acl"
+            | "acf"
+            | "ac"
+            | "glsxtrshort"
+            | "glsxtrlong"
+            | "glsxtrfull"
+    )
+}
 
 fn is_cite_command(name: &str) -> bool {
     let n = name.trim_end_matches('*');
@@ -346,6 +417,35 @@ impl ProjectIndex {
                                 };
                                 bibs.push(p);
                             }
+                        }
+                    }
+                    "newacronym" | "newabbreviation" => {
+                        let args = groups(skip_optional(after), 3);
+                        if let [key, short, rest @ ..] = args.as_slice() {
+                            let detail = match rest.first() {
+                                Some(long) => format!("{} – {}", short.trim(), long.trim()),
+                                None => short.trim().to_string(),
+                            };
+                            self.glossary.insert(key.trim().to_string(), detail);
+                        }
+                    }
+                    "newglossaryentry" => {
+                        if let [key, fields] = groups(after, 2).as_slice() {
+                            let name = fields
+                                .split(',')
+                                .find_map(|f| {
+                                    let (k, v) = f.split_once('=')?;
+                                    (k.trim() == "name")
+                                        .then(|| v.trim().trim_matches(['{', '}']).to_string())
+                                })
+                                .unwrap_or_default();
+                            self.glossary.insert(key.trim().to_string(), name);
+                        }
+                    }
+                    "loadglsentries" => {
+                        if let Some(arg) = group(skip_optional(after)) {
+                            let child = resolve_include(base, arg);
+                            self.walk(&child, base, sources, seen, bibs, depth + 1);
                         }
                     }
                     "bibitem" => {
@@ -515,6 +615,17 @@ pub fn complete(before: &str, index: &ProjectIndex) -> Option<Completion> {
                         kind: Kind::Citation,
                     })
                     .collect()
+            } else if is_glossary_command(cmd) {
+                rank(partial, index.glossary.keys().map(String::as_str))
+                    .into_iter()
+                    .map(|k| Item {
+                        label: k.to_string(),
+                        detail: index.glossary[k].clone(),
+                        insert: k.to_string(),
+                        cursor_back: 0,
+                        kind: Kind::Glossary,
+                    })
+                    .collect()
             } else if cmd == "begin" || cmd == "end" {
                 let envs = ENVIRONMENTS
                     .iter()
@@ -680,6 +791,44 @@ mod tests {
             0,
         );
         assert!(odd.commands.is_empty());
+    }
+
+    #[test]
+    fn completes_glossary_keys() {
+        let files = Files(HashMap::from([
+            (
+                PathBuf::from("/g/main.tex"),
+                "\\input{glossary}\n\\begin{document}\\gls{api}\\end{document}".to_string(),
+            ),
+            (
+                PathBuf::from("/g/glossary.tex"),
+                "\\makeglossaries\n\\newacronym{api}{API}{Application Programming Interface}\n\\newacronym[longplural={x}]{tcp}{TCP}{Transmission {Control} Protocol}\n\\newglossaryentry{latex}{name={LaTeX}, description={ein Satzsystem}}\n".to_string(),
+            ),
+        ]));
+        let i = ProjectIndex::build(Path::new("/g/main.tex"), &files);
+        assert_eq!(
+            i.glossary.get("api").map(String::as_str),
+            Some("API – Application Programming Interface")
+        );
+        assert_eq!(
+            i.glossary.get("tcp").map(String::as_str),
+            Some("TCP – Transmission {Control} Protocol")
+        );
+        assert_eq!(i.glossary.get("latex").map(String::as_str), Some("LaTeX"));
+
+        for typed in [
+            "\\gls{a",
+            "\\Glspl{a",
+            "\\acrshort{a",
+            "\\acrfull{a",
+            "\\glslink{a",
+        ] {
+            let c = complete(typed, &i).unwrap_or_else(|| panic!("{typed}"));
+            assert_eq!(c.items[0].label, "api", "{typed}");
+            assert_eq!(c.items[0].kind, Kind::Glossary);
+        }
+        let c = complete("\\gls{", &i).unwrap();
+        assert_eq!(c.items.len(), 3);
     }
 
     #[test]

@@ -12,6 +12,24 @@ pub enum Engine {
     Tectonic,
 }
 
+/// Extra latexmk rules for steps latexmk does not know by itself: `makeglossaries` for the
+/// `glossaries` package (main glossary and acronyms). latexmk only runs a rule when its source
+/// file (`.glo`, `.acn`) exists, so documents without glossaries are unaffected. Rules from the
+/// project's own latexmkrc for the same extensions take precedence, since `-e` code runs after
+/// the rc files and `add_cus_dep` replaces existing rules; we therefore only add ours when none
+/// exists.
+pub const LATEXMK_RULES: &str = concat!(
+    "unless (grep { $_ =~ /^(glo|acn) / } @cus_dep_list) {",
+    " add_cus_dep('glo', 'gls', 0, 'texio_makeglossaries');",
+    " add_cus_dep('acn', 'acr', 0, 'texio_makeglossaries');",
+    " $clean_ext .= ' acr acn alg glo gls glg ist';",
+    "}",
+    " sub texio_makeglossaries {",
+    " my ($base, $path) = fileparse($_[0]);",
+    " return system('makeglossaries', '-d', $path, $base);",
+    " }",
+);
+
 /// A full build runs latexmk (all passes, bibliography); a live build is a single engine pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildMode {
@@ -87,6 +105,8 @@ impl Engine {
                     "latexmk".into(),
                     vec![
                         flag.into(),
+                        "-e".into(),
+                        LATEXMK_RULES.into(),
                         "-synctex=1".into(),
                         "-interaction=nonstopmode".into(),
                         "-file-line-error".into(),

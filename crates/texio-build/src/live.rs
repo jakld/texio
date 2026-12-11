@@ -11,8 +11,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::log::Severity;
+use crate::preamble::plan_dump;
 use crate::runner::{self, BuildOutcome, BuildRequest};
-use crate::{BuildMode, Engine, Preamble};
+use crate::{BuildMode, Engine};
 
 #[derive(Debug, Clone)]
 pub struct LiveSpec {
@@ -46,9 +47,14 @@ fn path_separator() -> &'static str {
 }
 
 /// `TEXINPUTS` that searches the shadow dir, then the project, then the default path.
-fn texinputs(shadow: &Path, base: &Path) -> String {
+fn texinputs(shadow: &Path, images: &Path, base: &Path) -> String {
     let sep = path_separator();
-    let mut v = format!("{}{sep}{}{sep}", shadow.display(), base.display());
+    let mut v = format!(
+        "{}{sep}{}{sep}{}{sep}",
+        shadow.display(),
+        images.display(),
+        base.display()
+    );
     if let Ok(existing) = std::env::var("TEXINPUTS")
         && !existing.is_empty()
     {
@@ -104,7 +110,61 @@ pub fn pages_from_log(log: &str) -> Option<u32> {
 
 /// Writes the shadow files and returns the path to compile (the shadow copy of the main file
 /// when it is unsaved).
-fn prepare_shadow(spec: &LiveSpec, base: &Path, shadow: &Path) -> std::io::Result<PathBuf> {
+/// Files of a full build that a live build reads back: cross-references, contents lists, the
+/// bibliography (biber/bibtex) and glossaries (makeglossaries). Copying them from the last
+/// full build means the first live build already shows resolved references, citations and
+/// acronyms instead of “??”.
+const SEED_EXTENSIONS: &[&str] = &[
+    "aux", "toc", "lof", "lot", "lol", "out", "bbl", "gls", "acr", "glsdefs", "nls", "ind", "loa",
+    "thm", "slg", "syg", "brf",
+];
+
+fn seed_from_full_build(base: &Path, out_dir: &Path, job: &str) {
+    for ext in SEED_EXTENSIONS {
+        let from = base.join(format!("{job}.{ext}"));
+        let to = out_dir.join(format!("{job}.{ext}"));
+        if newer(&from, &to) {
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+    // `\include`d files keep their own .aux next to the chapter
+    fn sub_aux(dir: &Path, out: &Path, depth: usize) {
+        if depth > MAX_MIRROR_DEPTH {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                sub_aux(&path, &out.join(&name), depth + 1);
+            } else if depth > 0
+                && path.extension().is_some_and(|x| x == "aux")
+                && newer(&path, &out.join(&name))
+            {
+                let _ = std::fs::copy(&path, out.join(&name));
+            }
+        }
+    }
+    sub_aux(base, out_dir, 0);
+}
+
+/// A live pass that took longer than this is not repeated just because the `.aux` file
+/// changed: the next keystroke's build picks the new references up anyway, and long
+/// documents would otherwise take twice as long to update.
+const RERUN_LIMIT: Duration = Duration::from_secs(2);
+
+fn prepare_shadow(
+    spec: &LiveSpec,
+    base: &Path,
+    shadow: &Path,
+    main_text: Option<&str>,
+) -> std::io::Result<PathBuf> {
     // Start from a clean shadow dir so buffers that were saved or closed meanwhile disappear.
     if shadow.exists() {
         std::fs::remove_dir_all(shadow)?;
@@ -124,13 +184,23 @@ fn prepare_shadow(spec: &LiveSpec, base: &Path, shadow: &Path) -> std::io::Resul
             input = target;
         }
     }
+    // the main file with the end-of-dump marker
+    if let Some(text) = main_text
+        && let Ok(rel) = spec.main.strip_prefix(base)
+    {
+        let target = shadow.join(rel);
+        std::fs::write(&target, text)?;
+        input = target;
+    }
     Ok(input)
 }
 
 /// Dumps the preamble of `input` into `fmt_dir/<key>.fmt` unless it exists or failed before.
 /// Returns the format path (without extension) when usable.
+#[allow(clippy::too_many_arguments)]
 fn ensure_format(
     spec: &LiveSpec,
+    key: &str,
     input: &Path,
     base: &Path,
     fmt_dir: &Path,
@@ -138,9 +208,16 @@ fn ensure_format(
     cancel: &AtomicBool,
     took: &mut Option<Duration>,
 ) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(input).ok()?;
-    let key = Preamble::split(&text)?.format_key(spec.engine);
-    let stem = fmt_dir.join(&key);
+    // The format is made under the document's own job name, in a folder per key: packages
+    // that record `\jobname` while loading (pst-pdf's `\jobname-pics.pdf`) then keep the
+    // right name inside the format.
+    let job = spec
+        .main
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "texput".into());
+    let key_dir = fmt_dir.join(key);
+    let stem = key_dir.join(&job);
     let fmt = stem.with_extension("fmt");
     let failed = stem.with_extension("failed");
     if fmt.is_file() {
@@ -149,7 +226,7 @@ fn ensure_format(
     if failed.exists() {
         return None;
     }
-    let _ = std::fs::create_dir_all(fmt_dir);
+    let _ = std::fs::create_dir_all(&key_dir);
     let started = Instant::now();
     let engine = spec.engine.binary();
     let req = BuildRequest {
@@ -157,16 +234,16 @@ fn ensure_format(
         mode: BuildMode::Live,
         main: input.to_path_buf(),
         cwd: base.to_path_buf(),
-        out_dir: fmt_dir.to_path_buf(),
-        jobname: Some(key.clone()),
+        out_dir: key_dir.clone(),
+        jobname: Some(job.clone()),
         extra_args: vec![],
         env: env.to_vec(),
     };
     let args = vec![
         "-ini".to_string(),
         "-interaction=nonstopmode".into(),
-        format!("-jobname={key}"),
-        format!("-output-directory={}", fmt_dir.display()),
+        format!("-jobname={job}"),
+        format!("-output-directory={}", key_dir.display()),
         format!("&{engine}"),
         "mylatexformat.ltx".into(),
         input.display().to_string(),
@@ -179,14 +256,14 @@ fn ensure_format(
     if out.exit_ok && fmt.is_file() {
         // Keep only the newest few formats.
         if let Ok(entries) = std::fs::read_dir(fmt_dir) {
-            let mut fmts: Vec<_> = entries
+            let mut dirs: Vec<_> = entries
                 .flatten()
-                .filter(|e| e.path().extension().is_some_and(|x| x == "fmt"))
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
                 .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
                 .collect();
-            fmts.sort();
-            for (_, p) in fmts.iter().rev().skip(3) {
-                let _ = std::fs::remove_file(p);
+            dirs.sort();
+            for (_, p) in dirs.iter().rev().skip(3) {
+                let _ = std::fs::remove_dir_all(p);
             }
         }
         Some(stem)
@@ -208,9 +285,24 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
     let shadow = spec.cache_dir.join("shadow");
     let out_dir = spec.cache_dir.join("live");
     let fmt_dir = spec.cache_dir.join("fmt");
+    let images = spec.cache_dir.join("img");
     let started = Instant::now();
 
-    let input = match prepare_shadow(spec, &base, &shadow) {
+    let read = |p: &Path| -> Option<String> {
+        spec.buffers
+            .iter()
+            .find(|(b, _)| b == p)
+            .map(|(_, t)| t.clone())
+            .or_else(|| std::fs::read_to_string(p).ok())
+    };
+    let use_format = spec.use_format && spec.engine.supports_preamble_format();
+    let main_text = read(&spec.main).unwrap_or_default();
+    let plan = use_format
+        .then(|| plan_dump(&main_text, &base, &read))
+        .flatten();
+    let marked = plan.as_ref().map(|p| p.marked(&main_text));
+
+    let input = match prepare_shadow(spec, &base, &shadow, marked.as_deref()) {
         Ok(p) => p,
         Err(e) => {
             return LiveOutcome {
@@ -231,28 +323,28 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "texput".into());
     // Reuse the bibliography from the last full build.
-    let bbl = base.join(format!("{job}.bbl"));
-    let live_bbl = out_dir.join(format!("{job}.bbl"));
-    if newer(&bbl, &live_bbl) {
-        let _ = std::fs::copy(&bbl, &live_bbl);
-    }
+    seed_from_full_build(&base, &out_dir, &job);
+    crate::proxies::update(&base, &images);
 
-    let env = vec![("TEXINPUTS".into(), texinputs(&shadow, &base).into())];
+    let env = vec![(
+        "TEXINPUTS".into(),
+        texinputs(&shadow, &images, &base).into(),
+    )];
 
     let mut format_time = None;
-    let fmt = (spec.use_format && spec.engine.supports_preamble_format())
-        .then(|| {
-            ensure_format(
-                spec,
-                &input,
-                &base,
-                &fmt_dir,
-                &env,
-                cancel,
-                &mut format_time,
-            )
-        })
-        .flatten();
+    let fmt = plan.as_ref().and_then(|plan| {
+        let key = plan.format_key(&main_text, spec.engine, &read);
+        ensure_format(
+            spec,
+            &key,
+            &input,
+            &base,
+            &fmt_dir,
+            &env,
+            cancel,
+            &mut format_time,
+        )
+    });
 
     let mut req = BuildRequest {
         engine: spec.engine,
@@ -271,6 +363,7 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
         // Tectonic has no TEXINPUTS; it searches extra directories given with -Z search-path.
         req.extra_args = vec![
             format!("-Zsearch-path={}", shadow.display()),
+            format!("-Zsearch-path={}", images.display()),
             format!("-Zsearch-path={}", base.display()),
         ];
     }
@@ -297,7 +390,12 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
             .diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error);
-        if build.cancelled || errors || passes >= 2 || hash_file(&aux) == before {
+        if build.cancelled
+            || errors
+            || passes >= 2
+            || build.duration > RERUN_LIMIT
+            || hash_file(&aux) == before
+        {
             break;
         }
     }
@@ -408,5 +506,150 @@ mod tests {
             .expect("error reported");
         assert_eq!(err.file.as_deref(), Some(chapter.as_path()));
         assert_eq!(err.line, Some(4));
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let t = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_tree(&e.path(), &t);
+            } else {
+                std::fs::copy(e.path(), t).unwrap();
+            }
+        }
+    }
+
+    /// The thesis fixture: preamble in an `\input` file, `\makeglossaries` before
+    /// `\begin{document}`, biber, PSTricks. After a full build, a live build must reuse its
+    /// bibliography, glossaries and drawings, and still load a precompiled preamble.
+    #[test]
+    fn live_build_of_thesis_reuses_full_build_and_format() {
+        if [
+            "latexmk",
+            "biber",
+            "makeglossaries",
+            "latex",
+            "dvips",
+            "ps2pdf",
+            "kpsewhich",
+        ]
+        .iter()
+        .any(|p| find_program(p).is_none())
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("proj");
+        copy_tree(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/thesis-project"),
+            &proj,
+        );
+        let docs = proj.join("docs");
+        let main = docs.join("thesis.tex");
+        let full = BuildRequest {
+            engine: Engine::Pdflatex,
+            mode: BuildMode::Full,
+            main: main.clone(),
+            cwd: docs.clone(),
+            out_dir: docs.clone(),
+            jobname: None,
+            extra_args: vec![],
+            env: vec![],
+        };
+        let built = runner::run_full(&full, &dir.path().join("scratch"), &AtomicBool::new(false));
+        assert!(built.exit_ok, "{}", built.log);
+
+        let intro = docs.join("chapters/intro.tex");
+        let edited = std::fs::read_to_string(&intro)
+            .unwrap()
+            .replace("Eine \\gls{api}", "Eine neue \\gls{api}");
+        let spec = LiveSpec {
+            engine: Engine::Pdflatex,
+            main: main.clone(),
+            cache_dir: dir.path().join("cache"),
+            buffers: vec![(intro.clone(), edited)],
+            use_format: true,
+        };
+        let out = run_live(&spec, &AtomicBool::new(false));
+        assert!(out.build.pdf.is_some(), "{}", out.build.log);
+        assert!(out.format_used, "format should load: {}", out.build.log);
+        // (the full build's .aux also lists glossary files for makeglossaries, which a live
+        // pass does not write; that change may cost one extra pass on short documents)
+        assert!(out.passes <= 2);
+        for bad in ["undefined", "pspicture No."] {
+            assert!(
+                !out.build.log.contains(bad),
+                "live log contains {bad:?}: {}",
+                out.build
+                    .log
+                    .lines()
+                    .filter(|l| l.contains(bad))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
+        let steady = run_live(&spec, &AtomicBool::new(false));
+        assert_eq!(steady.passes, 1);
+        assert!(steady.format_used && steady.format_time.is_none());
+        // the shadow main file carries the end-of-dump marker, the project file does not
+        let shadow_main =
+            std::fs::read_to_string(dir.path().join("cache/shadow/thesis.tex")).unwrap();
+        assert!(shadow_main.contains("\\fi\\input{glossary.tex}"));
+        assert!(shadow_main.contains(crate::preamble::END_OF_DUMP));
+        assert!(
+            !std::fs::read_to_string(&main)
+                .unwrap()
+                .contains("endofdump")
+        );
+
+        // editing the \input preamble file rebuilds the format
+        let preamble = docs.join("preambel.tex");
+        let changed = std::fs::read_to_string(&preamble).unwrap() + "\\usepackage{xcolor}\n";
+        let spec2 = LiveSpec {
+            buffers: vec![(preamble, changed)],
+            ..spec.clone()
+        };
+        let again = run_live(&spec2, &AtomicBool::new(false));
+        assert!(again.format_time.is_some(), "a new format was made");
+        assert!(again.format_used);
+    }
+
+    /// Times live builds of a real project: `TEXIO_BENCH_MAIN=/path/to/root.tex cargo test
+    /// -p texio-build --release bench_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_live() {
+        let Ok(main) = std::env::var("TEXIO_BENCH_MAIN") else {
+            return;
+        };
+        let main = PathBuf::from(main);
+        let cache = tempfile::tempdir().unwrap();
+        let cache_dir = std::env::var_os("TEXIO_BENCH_CACHE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| cache.path().to_path_buf());
+        let spec = LiveSpec {
+            engine: Engine::Pdflatex,
+            main: main.clone(),
+            cache_dir,
+            buffers: vec![],
+            use_format: true,
+        };
+        for round in 0..3 {
+            let out = run_live(&spec, &AtomicBool::new(false));
+            eprintln!(
+                "round {round}: {:?} total, format {:?} (used {}), passes {}, pages {:?}, errors {}",
+                out.build.duration,
+                out.format_time,
+                out.format_used,
+                out.passes,
+                out.pages,
+                out.build
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.severity == Severity::Error)
+                    .count()
+            );
+        }
     }
 }

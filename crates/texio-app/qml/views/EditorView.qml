@@ -78,7 +78,7 @@ Item {
         editor.remove(start, end)
         editor.insert(start, item.insert)
         editor.cursorPosition = start + item.insert.length - item.cursor_back
-        if ((item.kind === "label" || item.kind === "citation") && editor.getText(editor.cursorPosition, editor.cursorPosition + 1) === "}")
+        if ((item.kind === "label" || item.kind === "citation" || item.kind === "glossary") && editor.getText(editor.cursorPosition, editor.cursorPosition + 1) === "}")
             editor.cursorPosition += 1
         if (isBegin)
             root.newline()
@@ -516,7 +516,7 @@ Item {
                         color: entry.current ? Qt.rgba(1, 1, 1, 0.2) : Theme.fillHover
                         UiText {
                             anchors.centerIn: parent
-                            text: ({ command: "\\", environment: "E", label: "L", citation: "B" })[entry.modelData.kind]
+                            text: ({ command: "\\", environment: "E", label: "L", citation: "B", glossary: "G" })[entry.modelData.kind]
                             font.pixelSize: 10
                             font.weight: Font.Bold
                             color: entry.current ? Theme.textOnAccent : Theme.accent

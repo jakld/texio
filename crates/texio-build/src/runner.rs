@@ -89,6 +89,41 @@ pub fn run(req: &BuildRequest, cancel: &AtomicBool) -> BuildOutcome {
     run_program(req, &program, &args, cancel)
 }
 
+/// A full build: the steps latexmk cannot do by itself (PSTricks drawings for `pst-pdf`), then
+/// latexmk. `scratch_dir` takes intermediate files of those extra steps.
+pub fn run_full(req: &BuildRequest, scratch_dir: &Path, cancel: &AtomicBool) -> BuildOutcome {
+    let started = Instant::now();
+    let mut pre_failure = None;
+    if matches!(req.engine, Engine::Pdflatex | Engine::Lualatex)
+        && crate::pstpdf::needs_pictures(req)
+        && let Some(failed) = crate::pstpdf::make_pictures(req, scratch_dir, cancel)
+    {
+        if failed.cancelled {
+            return failed;
+        }
+        pre_failure = Some(failed);
+    }
+    let mut out = run(req, cancel);
+    if let Some(failed) = pre_failure {
+        let reason = failed
+            .spawn_error
+            .clone()
+            .unwrap_or_else(|| "latex, dvips or ps2pdf reported an error".into());
+        out.diagnostics.insert(
+            0,
+            Diagnostic {
+                severity: crate::log::Severity::Warning,
+                file: Some(req.main.clone()),
+                line: None,
+                message: format!("PSTricks drawings (pst-pdf) could not be made: {reason}"),
+            },
+        );
+        out.log = format!("{}\n\n{}", failed.log, out.log);
+    }
+    out.duration = started.elapsed();
+    out
+}
+
 /// Runs `program args` with the request's directories and environment, and collects the
 /// results the same way as [`run`].
 pub fn run_program(
@@ -281,6 +316,71 @@ mod tests {
         }
     }
 
+    fn thesis_fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/thesis-project")
+    }
+
+    /// A thesis laid out like a typical school template: preamble in its own file, biblatex
+    /// with biber (APA), acronyms and a glossary (`makeglossaries`), PSTricks via `pst-pdf`,
+    /// siunitx, listings and `babel[austrian]`. A full build must run every tool the
+    /// project's Makefile runs (and make the PSTricks drawings, which the Makefile does not).
+    #[test]
+    fn full_build_runs_biber_glossaries_and_pst_pdf() {
+        if [
+            "latexmk",
+            "biber",
+            "makeglossaries",
+            "latex",
+            "dvips",
+            "ps2pdf",
+        ]
+        .iter()
+        .any(|p| find_program(p).is_none())
+        {
+            eprintln!("TeX tools missing; skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("proj");
+        copy_dir(&thesis_fixture(), &proj);
+        let docs = proj.join("docs");
+        let req = BuildRequest {
+            engine: Engine::Pdflatex,
+            mode: BuildMode::Full,
+            main: docs.join("thesis.tex"),
+            cwd: docs.clone(),
+            out_dir: docs.clone(),
+            jobname: None,
+            extra_args: vec![],
+            env: vec![],
+        };
+        assert!(crate::pstpdf::needs_pictures(&req));
+        let out = run_full(&req, &dir.path().join("scratch"), &AtomicBool::new(false));
+        assert!(out.exit_ok, "{}", out.log);
+        assert!(out.pdf.is_some());
+        for ext in ["bbl", "gls", "acr"] {
+            let f = docs.join(format!("thesis.{ext}"));
+            let text = std::fs::read_to_string(&f).unwrap_or_default();
+            assert!(text.len() > 20, "{ext} was not made: {text:?}");
+        }
+        assert!(docs.join("thesis-pics.pdf").is_file());
+        assert!(!crate::pstpdf::needs_pictures(&req));
+        // nothing is left undefined: citations, references, glossary entries, drawings
+        for bad in ["undefined", "Please (re)run", "Rerun to get"] {
+            assert!(
+                !out.log.contains(bad),
+                "log contains {bad:?}:\n{}",
+                out.log
+                    .lines()
+                    .filter(|l| l.contains(bad))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
+        // the project folder keeps no intermediate files of the drawing step
+        assert!(!docs.join("thesis.dvi").exists());
+    }
+
     /// Compiles the fixture with pdflatex when it is installed.
     #[test]
     fn compiles_fixture_with_pdflatex() {
@@ -357,5 +457,45 @@ mod tests {
         let out = run(&req, &cancel);
         assert!(out.cancelled);
         assert!(out.duration < Duration::from_secs(5));
+    }
+
+    /// Times a full build of a real project: `TEXIO_BENCH_MAIN=/path/to/root.tex cargo test
+    /// -p texio-build --release bench_full -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_full() {
+        let Ok(main) = std::env::var("TEXIO_BENCH_MAIN") else {
+            return;
+        };
+        let main = PathBuf::from(main);
+        let dir = main.parent().unwrap().to_path_buf();
+        let req = BuildRequest {
+            engine: Engine::Pdflatex,
+            mode: BuildMode::Full,
+            main,
+            cwd: dir.clone(),
+            out_dir: dir,
+            jobname: None,
+            extra_args: vec![],
+            env: vec![],
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let out = run_full(&req, scratch.path(), &AtomicBool::new(false));
+        let count = |s: Severity| out.diagnostics.iter().filter(|d| d.severity == s).count();
+        eprintln!(
+            "full build: ok={} {:?}, errors {}, warnings {}",
+            out.exit_ok,
+            out.duration,
+            count(Severity::Error),
+            count(Severity::Warning)
+        );
+        for d in out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity != Severity::Badbox)
+            .take(15)
+        {
+            eprintln!("  {:?} {:?}:{:?} {}", d.severity, d.file, d.line, d.message);
+        }
     }
 }

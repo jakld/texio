@@ -21,14 +21,23 @@ you while you type.
   (mylatexformat), each update is a single engine pass, and a second pass only runs when
   labels or the table of contents changed. Typical latency on a small document is
   0.5–1 s from keystroke to updated PDF. A half-typed command never blanks the preview;
-  the last good PDF stays until the document compiles again.
-- **Builds** — pdfLaTeX, XeLaTeX and LuaLaTeX through `latexmk` (bibliography included), or
-  Tectonic. Errors and warnings appear in a problems list that jumps to the source line.
+  the last good PDF stays until the document compiles again. The preview starts from the
+  last full build's bibliography, glossaries and cross-references, and reads flattened
+  stand-ins of PNGs with transparency (pdfTeX re-encodes those on every run; a 144-page
+  thesis with ~50 screenshots updates in about 5 s instead of 13 s).
+- **Builds** — pdfLaTeX, XeLaTeX and LuaLaTeX through `latexmk` (bibliography with biber or
+  BibTeX, `makeglossaries` for the `glossaries` package), or Tectonic. PSTricks drawings for
+  `pst-pdf` are made with latex → dvips → ps2pdf before a pdfLaTeX build when they changed.
+  Errors and warnings appear in a problems list that jumps to the source line.
+- **Projects** — the main document need not be called `main.tex` and may sit in a subfolder
+  (`docs/thesis.tex`) with its preamble in an `\input` file: texio picks the root document
+  (one with `\begin{document}`) that a Makefile or latexmkrc names or that was built
+  before. `% !TEX root = …` and “Use as Main File” (remembered per project) override it.
 - **SyncTeX** — Ctrl+click (or Ctrl+Alt+J) in the editor shows the line in the PDF;
   Ctrl+click or double-click in the PDF opens the source.
 - **Completion** — commands, environments (`\begin` adds the matching `\end`), labels in
-  `\ref`-like commands and BibTeX keys in `\cite`-like commands, including your own
-  `\newcommand`s.
+  `\ref`-like commands, BibTeX keys in `\cite`-like commands and glossary/acronym keys in
+  `\gls`/`\acrshort`-like commands, including your own `\newcommand`s.
 - **Editor** — tabs, LaTeX highlighting, line numbers, auto-indent, comment toggle, brace
   pairing, find and replace, project tree, outline across `\input`/`\include`.
 - **Design** — shapes, spacing and typography follow the macOS Human Interface Guidelines;
@@ -112,6 +121,8 @@ Bundled fonts are licensed under the SIL Open Font License 1.1 (see `assets/font
 ```bash
 texio path/to/project            # open a folder (or a file with its folder)
 TEXIO_SELFTEST=1 texio <copy-of-tests/fixtures/sample-project>   # scripted UI self-test
+TEXIO_SELFTEST=thesis texio <copy-of-tests/fixtures/thesis-project>   # biber, glossaries, PSTricks
+TEXIO_BENCH_MAIN=/path/root.tex cargo test -p texio-build --release bench_ -- --ignored --nocapture
 TEXIO_SCREENSHOT=out.png TEXIO_COLOR_SCHEME=dark QT_QPA_PLATFORM=offscreen texio <project>
 ```
 

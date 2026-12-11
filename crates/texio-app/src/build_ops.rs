@@ -197,7 +197,11 @@ impl qobject::Workspace {
         std::thread::spawn(move || {
             let result = match &job.kind {
                 JobKind::Full(req) => JobResult {
-                    out: runner::run(req, &cancel),
+                    out: runner::run_full(
+                        req,
+                        &project_cache_dir(&job.project_dir).join("full"),
+                        &cancel,
+                    ),
                     pages: None,
                 },
                 JobKind::Live(spec) => {

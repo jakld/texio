@@ -355,7 +355,7 @@ impl qobject::Workspace {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.display().to_string());
-        let main = find_main_file(&root);
+        let main = remembered_main(&root).or_else(|| find_main_file(&root));
 
         {
             let mut rust = self.as_mut().rust_mut();
@@ -643,6 +643,16 @@ impl qobject::Workspace {
 
     pub fn use_as_main_file(mut self: Pin<&mut Self>, path: &QString) {
         let p = paths::from_qml(&path.to_string());
+        if let (Some(root), Some(settings_file)) = (self.rust().root.clone(), settings_path()) {
+            let mut settings = Settings::load(&settings_file).unwrap_or_default();
+            settings.main_files.insert(
+                root.to_string_lossy().into_owned(),
+                p.to_string_lossy().into_owned(),
+            );
+            if let Err(e) = settings.save(&settings_file) {
+                eprintln!("texio: {e}");
+            }
+        }
         self.as_mut().set_main_file(qs(&p.to_string_lossy()));
         self.refresh_outline();
     }
@@ -680,4 +690,11 @@ impl qobject::Workspace {
         };
         qs(&shown.to_string_lossy())
     }
+}
+
+/// The main file the user picked for `root` with “Use as Main File”, if it still exists.
+fn remembered_main(root: &Path) -> Option<PathBuf> {
+    let settings = Settings::load(&settings_path()?).ok()?;
+    let main = PathBuf::from(settings.main_files.get(root.to_string_lossy().as_ref())?);
+    main.is_file().then_some(main)
 }
