@@ -44,9 +44,15 @@ pub mod qobject {
         /// "idle" | "running" | "ok" | "warnings" | "errors" | "failed"
         #[qproperty(QString, build_state, cxx_name = "buildState")]
         #[qproperty(QString, build_summary, cxx_name = "buildSummary")]
-        /// PDF to display (a private copy, so TeX can rewrite the original meanwhile).
+        /// Pages to display: JSON list of `{src, first, count}`, `count` -1 for a whole file.
+        #[qproperty(QString, pages_json, cxx_name = "pagesJson")]
+        /// The PDF of the first page (a private copy); empty when there is no preview.
         #[qproperty(QString, pdf_url, cxx_name = "pdfUrl")]
-        /// Bumped for every new PDF.
+        /// The preview can be updated region by region (see texio-build's `exact`).
+        #[qproperty(bool, preview_ready, cxx_name = "previewReady")]
+        /// Contents lists or page references in the preview are out of date (see `settle`).
+        #[qproperty(bool, preview_stale, cxx_name = "previewStale")]
+        /// Bumped whenever the displayed pages change.
         #[qproperty(i32, pdf_serial, cxx_name = "pdfSerial")]
         #[qproperty(QString, diagnostics_json, cxx_name = "diagnosticsJson")]
         #[qproperty(QString, build_log, cxx_name = "buildLog")]
@@ -158,6 +164,10 @@ pub mod qobject {
         #[cxx_name = "liveUpdate"]
         fn live_update(self: Pin<&mut Workspace>, engine: &QString);
 
+        /// Updates contents lists and page references; call it when nobody is typing.
+        #[qinvokable]
+        fn settle(self: Pin<&mut Workspace>, engine: &QString);
+
         /// Forward search: JSON list of rectangles `{page, x, y, width, height}` (PDF points).
         #[qinvokable]
         #[cxx_name = "forwardSearch"]
@@ -212,6 +222,9 @@ pub struct WorkspaceRust {
     live_build: bool,
     build_state: QString,
     build_summary: QString,
+    pages_json: QString,
+    preview_ready: bool,
+    preview_stale: bool,
     pdf_url: QString,
     pdf_serial: i32,
     diagnostics_json: QString,
@@ -220,9 +233,8 @@ pub struct WorkspaceRust {
     warning_count: i32,
     build_millis: i32,
     pub(crate) build: crate::build_ops::BuildState,
-    /// SyncTeX data of the PDF on screen, parsed on first use.
-    pub(crate) synctex: Option<crate::sync_ops::SyncSource>,
-    pub(crate) synctex_parsed: Option<texio_synctex::Synctex>,
+    /// SyncTeX data of the PDFs on screen by file, parsed on first use.
+    pub(crate) synctex: HashMap<PathBuf, Option<texio_synctex::Synctex>>,
     /// Labels, citations and definitions for completion (refreshed with the outline).
     pub(crate) index: texio_core::completion::ProjectIndex,
 
@@ -249,6 +261,9 @@ impl Default for WorkspaceRust {
             live_build: false,
             build_state: QString::from("idle"),
             build_summary: QString::default(),
+            pages_json: QString::from("[]"),
+            preview_ready: false,
+            preview_stale: false,
             pdf_url: QString::default(),
             pdf_serial: 0,
             diagnostics_json: QString::from("[]"),
@@ -257,8 +272,7 @@ impl Default for WorkspaceRust {
             warning_count: 0,
             build_millis: 0,
             build: Default::default(),
-            synctex: None,
-            synctex_parsed: None,
+            synctex: HashMap::new(),
             index: Default::default(),
             root: None,
             expanded: HashSet::new(),

@@ -15,7 +15,7 @@ use texio_core::latex::{find_begin_document, strip_comment};
 
 use crate::Engine;
 use crate::live::{LiveOutcome, LiveSpec, Scope, copy_seeds, pages_from_log, run_live, run_scope};
-use crate::log::Diagnostic;
+use crate::log::{Diagnostic, Severity};
 use crate::regions::{
     Checkpoint, FlatLine, LoggedRun, candidates, filter_setup, flatten, parse_log,
 };
@@ -30,11 +30,52 @@ pub struct Sheet {
     pub shadow: Option<PathBuf>,
 }
 
-/// One page of the preview: page `index` (0-based) of `sheet`.
+/// Source lines that moved since a sheet was made: lines `from..=to` (1-based, in today's
+/// text) were `delta` lines further up (negative: further down) when it was built.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageRef {
+pub struct LineRange {
+    pub file: PathBuf,
+    pub from: u32,
+    pub to: u32,
+    pub delta: i64,
+}
+
+/// Consecutive pages of the preview: `count` pages of `sheet` from page `first` (0-based).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageRun {
     pub sheet: Sheet,
-    pub index: u32,
+    pub first: u32,
+    pub count: u32,
+    /// The source lines these pages were set from.
+    pub lines: Vec<LineRange>,
+}
+
+impl PageRun {
+    /// Today's line for a line in the SyncTeX data of this run.
+    pub fn line_now(&self, file: &Path, built: u32) -> u32 {
+        self.lines
+            .iter()
+            .filter(|r| r.file == file)
+            .find(|r| {
+                let b = i64::from(built);
+                (i64::from(r.from) - r.delta..=i64::from(r.to) - r.delta).contains(&b)
+            })
+            .map_or(built, |r| (i64::from(built) + r.delta).max(1) as u32)
+    }
+
+    /// The line in this run's SyncTeX data for one of today's lines, and how far that line is
+    /// from the text of the run (0: inside). `None` when the run has no text of that file.
+    pub fn line_built(&self, file: &Path, now: u32) -> Option<(u32, u32)> {
+        self.lines
+            .iter()
+            .filter(|r| r.file == file)
+            .map(|r| {
+                let near = now.clamp(r.from, r.to);
+                let built = (i64::from(near) - r.delta).max(1) as u32;
+                (built, now.abs_diff(near))
+            })
+            .min_by_key(|(_, distance)| *distance)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +86,9 @@ struct Segment {
     setup: blake3::Hash,
     /// The source lines it covers.
     lines: Vec<(PathBuf, String)>,
+    /// Their line numbers (1-based) when the pages were made, and in today's text.
+    built: Vec<u32>,
+    now: Vec<u32>,
     /// State at the end; `None` when it runs to the end of the document.
     end: Option<String>,
     sheet: Option<Sheet>,
@@ -67,10 +111,45 @@ impl Segment {
     }
 }
 
+impl Segment {
+    fn run(&self) -> Option<PageRun> {
+        let mut lines: Vec<LineRange> = Vec::new();
+        for ((file, _), (built, now)) in self.lines.iter().zip(self.built.iter().zip(&self.now)) {
+            let delta = i64::from(*now) - i64::from(*built);
+            match lines.last_mut() {
+                Some(r) if r.file == *file && r.to + 1 == *now && r.delta == delta => r.to = *now,
+                _ => lines.push(LineRange {
+                    file: file.clone(),
+                    from: *now,
+                    to: *now,
+                    delta,
+                }),
+            }
+        }
+        Some(PageRun {
+            sheet: self.sheet.clone()?,
+            first: self.first,
+            count: self.count,
+            lines,
+        })
+        .filter(|r| r.count > 0)
+    }
+}
+
+/// Stops a running update from another thread.
+#[derive(Debug, Default)]
+pub struct Control {
+    /// Kills the running pass.
+    pub cancel: AtomicBool,
+    /// Newer text is waiting: finish the running pass, then leave the rest for that update.
+    /// (Cancelling on every keystroke would never show anything while someone types.)
+    pub superseded: AtomicBool,
+}
+
 /// What an update produced so far.
 #[derive(Debug, Clone, Default)]
 pub struct Progress {
-    pub pages: Vec<PageRef>,
+    pub runs: Vec<PageRun>,
     pub diagnostics: Vec<Diagnostic>,
     /// Engine log of the last pass.
     pub log: String,
@@ -165,6 +244,15 @@ impl Source {
     }
 }
 
+impl Source {
+    fn numbers(&self, from: usize, to: usize) -> Vec<u32> {
+        self.flat[from..to]
+            .iter()
+            .map(|l| l.line as u32 + 1)
+            .collect()
+    }
+}
+
 /// Keeps the pages of one document between updates.
 #[derive(Debug, Default)]
 pub struct ExactDoc {
@@ -186,8 +274,8 @@ impl ExactDoc {
         !self.segments.is_empty()
     }
 
-    pub fn pages(&self) -> Vec<PageRef> {
-        pages_of(&self.segments, &[])
+    pub fn runs(&self) -> Vec<PageRun> {
+        self.segments.iter().filter_map(Segment::run).collect()
     }
 
     /// A region changed headings, captions or page numbers that other regions print (table of
@@ -313,6 +401,8 @@ impl ExactDoc {
                 start,
                 setup: source.setup_before(from),
                 lines: source.lines(from, to),
+                built: source.numbers(from, to),
+                now: source.numbers(from, to),
                 end,
                 sheet: Some(sheet.clone()),
                 first,
@@ -334,6 +424,43 @@ impl ExactDoc {
         self.preamble = Some(source.preamble);
         self.stale = false;
         self.clean_up();
+    }
+
+    /// Takes over a PDF that an earlier full build left next to `main`, if it was made with
+    /// the checkpoint hook and no source file has changed since.
+    pub fn adopt_existing(&mut self, main: &Path, cache_dir: &Path) -> bool {
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let pdf = main.with_extension("pdf");
+        let synctex = main.with_extension("synctex.gz");
+        let Ok(log) = std::fs::read(main.with_extension("log")) else {
+            return false;
+        };
+        let log = String::from_utf8_lossy(&log).into_owned();
+        let engine = match log.lines().next() {
+            Some(l) if l.contains("XeTeX") => Engine::Xelatex,
+            Some(l) if l.contains("Lua") => Engine::Lualatex,
+            _ => Engine::Pdflatex,
+        };
+        let Some(built) = modified(&pdf) else {
+            return false;
+        };
+        let base = main.parent().unwrap_or(Path::new(""));
+        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let changed = flatten(main, base, &read)
+            .iter()
+            .filter(|l| l.line == 0)
+            .any(|l| modified(&l.file).is_none_or(|t| t > built));
+        if changed || parse_log(&log, main, &[]).checkpoints.is_empty() {
+            return false;
+        }
+        let out = BuildOutcome {
+            diagnostics: crate::log::parse_log(&log, base),
+            pdf: Some(pdf),
+            synctex: Some(synctex).filter(|s| s.is_file()),
+            log,
+            ..Default::default()
+        };
+        self.adopt_full_build(engine, main, cache_dir, &out)
     }
 
     /// Takes over a finished full build of `main` (its source files are the saved ones).
@@ -370,7 +497,7 @@ impl ExactDoc {
     pub fn update(
         &mut self,
         spec: &LiveSpec,
-        cancel: &AtomicBool,
+        ctl: &Control,
         progress: &mut dyn FnMut(&Progress),
     ) -> Progress {
         let started = Instant::now();
@@ -383,9 +510,9 @@ impl ExactDoc {
                     && self.preamble == Some(source.preamble)
                     && spec.engine != Engine::Tectonic =>
             {
-                self.update_regions(spec, &source, cancel, &mut p, started, progress);
+                self.update_regions(spec, &source, ctl, &mut p, started, progress);
             }
-            source => self.update_whole(spec, source.as_ref(), cancel, &mut p),
+            source => self.update_whole(spec, source.as_ref(), &ctl.cancel, &mut p),
         }
         p.duration = started.elapsed();
         p
@@ -414,7 +541,7 @@ impl ExactDoc {
         p.spawn_error = out.build.spawn_error.clone();
         if out.build.cancelled {
             p.cancelled = true;
-            p.pages = self.pages();
+            p.runs = self.runs();
             return;
         }
         let sheet = out.build.pdf.as_ref().and_then(|pdf| {
@@ -424,7 +551,7 @@ impl ExactDoc {
         p.diagnostics = out.build.diagnostics.clone();
         let (Some(sheet), Some(source), Some(pages)) = (sheet, source, out.pages) else {
             p.failed = true;
-            p.pages = self.pages();
+            p.runs = self.runs();
             return;
         };
         if out.format_time.is_none() {
@@ -438,7 +565,7 @@ impl ExactDoc {
             true,
         );
         self.adopt(source, &out.logged, pages, sheet, &out.build.diagnostics);
-        p.pages = self.pages();
+        p.runs = self.runs();
         p.done = true;
     }
 
@@ -446,7 +573,7 @@ impl ExactDoc {
         &mut self,
         spec: &LiveSpec,
         source: &Source,
-        cancel: &AtomicBool,
+        ctl: &Control,
         p: &mut Progress,
         started: Instant,
         progress: &mut dyn FnMut(&Progress),
@@ -463,8 +590,9 @@ impl ExactDoc {
                 .iter()
                 .position(|s| s.matches(&state, &setup, at))
             {
-                let s = old[next + hit].clone();
+                let mut s = old[next + hit].clone();
                 next += hit + 1;
+                s.now = source.numbers(pos, pos + s.lines.len());
                 pos += s.lines.len();
                 state = s.end.clone();
                 self.segments.push(s);
@@ -472,13 +600,15 @@ impl ExactDoc {
             }
             // Many regions left to set: one run over the whole document is faster.
             let left = (old.len() - next) as u32;
-            if cancel.load(Ordering::Relaxed) {
+            if ctl.cancel.load(Ordering::Relaxed)
+                || (p.region_passes > 0 && ctl.superseded.load(Ordering::Relaxed))
+            {
                 p.cancelled = true;
             } else if p.region_passes >= 2
                 && self.region_time * left > self.whole_time
                 && !self.whole_time.is_zero()
             {
-                let out = run_live(spec, cancel);
+                let out = run_live(spec, &ctl.cancel);
                 p.whole_passes += out.passes;
                 if !out.build.cancelled && out.build.pdf.is_some() {
                     self.finish_whole(spec, Some(source), out, p);
@@ -495,7 +625,7 @@ impl ExactDoc {
                 page: 0,
                 state: state.clone().unwrap_or_default(),
             });
-            let (out, passes) = self.run_region(spec, start.as_ref(), cancel);
+            let (out, passes) = self.run_region(spec, start.as_ref(), &ctl.cancel);
             p.region_passes += passes;
             if out.build.cancelled {
                 p.cancelled = true;
@@ -503,7 +633,7 @@ impl ExactDoc {
             }
             p.log = out.build.log.clone();
             p.spawn_error = out.build.spawn_error.clone();
-            // The line this region replaces in the old version, and where the rest continues.
+            let at_start = state.clone();
             let replaced = old.get(next).cloned();
             let stop = out
                 .logged
@@ -515,21 +645,48 @@ impl ExactDoc {
                 None => Some(source.flat.len()),
             };
             let pages = out.pages.unwrap_or(0);
-            let broken = out.build.spawn_error.is_some()
-                || end.is_none()
+            let errors = out
+                .build
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error);
+            // Where the region should end if the edit did not add or remove one.
+            let usual_end = match old.get(next + 1).and_then(|n| n.lines.first()) {
+                Some((f, t)) => (pos + 1..source.flat.len()).find(|&i| {
+                    source.starts[i] && source.flat[i].file == *f && source.flat[i].text == *t
+                }),
+                None => Some(source.flat.len()),
+            };
+            let broken = end.is_none()
                 || (stop.is_none() && out.build.log.contains("Fatal error occurred"))
-                || (stop.is_none() && pages == 0);
-            if broken {
-                // Keep the pages of the last good version and show what went wrong.
-                if let Some(mut s) = replaced {
-                    s.diagnostics = out.build.diagnostics.clone();
-                    s.start = Some("broken".into());
-                    self.segments.push(s);
-                    next += 1;
-                }
-                p.failed = true;
-                break;
+                || (stop.is_none() && pages == 0)
+                || (errors && replaced.as_ref().is_some_and(|r| pages < r.count));
+            if broken || p.spawn_error.is_some() {
+                // A half-typed command: keep the pages of the last good version and show what
+                // went wrong. The rest of the document is taken as unaffected.
+                let (Some(old), Some(end), None) = (replaced, usual_end, &p.spawn_error) else {
+                    p.failed = true;
+                    break;
+                };
+                state = old.end.clone();
+                self.segments.push(Segment {
+                    setup,
+                    start: at_start,
+                    lines: source.lines(pos, end),
+                    built: source.numbers(pos, end),
+                    now: source.numbers(pos, end),
+                    diagnostics: out.build.diagnostics,
+                    ..old
+                });
+                pos = end;
+                next += 1;
+                continue;
             }
+            // With errors the state at the end means little; go on as before the edit.
+            let end_state = match &replaced {
+                Some(r) if errors && end == usual_end => r.end.clone(),
+                _ => stop.as_ref().map(|c| c.state.clone()),
+            };
             let end = end.unwrap_or(source.flat.len());
             let sheet = out
                 .build
@@ -541,16 +698,18 @@ impl ExactDoc {
                     self.keep(pdf, out.build.synctex.as_deref(), Some(shadow))
                 });
             self.segments.push(Segment {
-                start: state.clone(),
+                start: at_start,
                 setup,
                 lines: source.lines(pos, end),
-                end: stop.as_ref().map(|c| c.state.clone()),
+                built: source.numbers(pos, end),
+                now: source.numbers(pos, end),
+                end: end_state.clone(),
                 sheet,
                 first: 0,
                 count: pages,
                 diagnostics: out.build.diagnostics,
             });
-            state = stop.map(|c| c.state);
+            state = end_state;
             pos = end;
             // Skip the old regions this one replaces.
             let key = source.flat.get(pos).map(|l| (&l.file, &l.text));
@@ -566,7 +725,8 @@ impl ExactDoc {
                 None => (next + 1).min(old.len()),
             };
             if pos < source.flat.len() {
-                p.pages = pages_of(&self.segments, &old[next..]);
+                p.runs = self.runs();
+                p.runs.extend(old[next..].iter().filter_map(Segment::run));
                 p.diagnostics = diagnostics_of(&self.segments, &old[next..]);
                 p.duration = started.elapsed();
                 progress(p);
@@ -578,7 +738,7 @@ impl ExactDoc {
             p.done = true;
         }
         self.clean_up();
-        p.pages = self.pages();
+        p.runs = self.runs();
         p.diagnostics = diagnostics_of(&self.segments, &[]);
     }
 
@@ -618,20 +778,6 @@ impl ExactDoc {
         }
         (out, passes)
     }
-}
-
-fn pages_of(segments: &[Segment], rest: &[Segment]) -> Vec<PageRef> {
-    segments
-        .iter()
-        .chain(rest)
-        .filter_map(|s| Some((s, s.sheet.as_ref()?)))
-        .flat_map(|(s, sheet)| {
-            (s.first..s.first + s.count).map(|index| PageRef {
-                sheet: sheet.clone(),
-                index,
-            })
-        })
-        .collect()
 }
 
 fn diagnostics_of(segments: &[Segment], rest: &[Segment]) -> Vec<Diagnostic> {
@@ -764,7 +910,6 @@ fn merge_labels(region: &Path, seeds: &Path, job: &str) -> Merged {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::log::Severity;
 
     /// Compares every region of a real project with the same pages of a whole run:
     /// `TEXIO_BENCH_MAIN=/path/to/root.tex cargo test -p texio-build exact_regions_bench --
@@ -783,13 +928,13 @@ mod tests {
             buffers: vec![],
             use_format: true,
         };
-        let cancel = AtomicBool::new(false);
+        let ctl = Control::default();
         let mut doc = ExactDoc::default();
-        let p = doc.update(&spec, &cancel, &mut |_| {});
+        let p = doc.update(&spec, &ctl, &mut |_| {});
         eprintln!(
             "whole: {:?}, {} pages, {} regions",
             p.duration,
-            p.pages.len(),
+            p.runs.iter().map(|r| r.count).sum::<u32>(),
             doc.segments.len()
         );
         for s in &doc.segments {
@@ -806,7 +951,7 @@ mod tests {
             let before = doc.segments[k].clone();
             doc.segments[k].start = Some("stale".into());
             doc.whole_time = Duration::ZERO;
-            let p = doc.update(&spec, &cancel, &mut |_| {});
+            let p = doc.update(&spec, &ctl, &mut |_| {});
             let after = &doc.segments[k];
             let same = compare(&before, after);
             eprintln!(
@@ -857,6 +1002,10 @@ mod tests {
         }
     }
 
+    fn count(p: &Progress) -> u32 {
+        p.runs.iter().map(|r| r.count).sum()
+    }
+
     /// Pages, page numbering, running heads, counters and macros defined in the text all
     /// depend on what came before a region.
     const REPORT: &str = r"\documentclass[a5paper,twoside]{report}
@@ -896,20 +1045,20 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
         std::fs::write(&main, &report).unwrap();
         std::fs::write(p.join("one.tex"), "\\chapter{One}\n\\lipsum[1-7]\n").unwrap();
         let cache = dir.path().join("cache");
-        let cancel = AtomicBool::new(false);
+        let ctl = Control::default();
 
         let mut doc = ExactDoc::default();
         let s = spec(main.clone(), cache.clone(), vec![]);
-        let first = doc.update(&s, &cancel, &mut |_| {});
+        let first = doc.update(&s, &ctl, &mut |_| {});
         assert!(first.done && first.whole_passes > 0, "{}", first.log);
         assert!(doc.segments.len() >= 5, "{}", first.log);
-        let total = first.pages.len();
+        let total = count(&first);
 
         // nothing changed: nothing runs
-        let same = doc.update(&s, &cancel, &mut |_| {});
+        let same = doc.update(&s, &ctl, &mut |_| {});
         assert!(same.done);
         assert_eq!((same.region_passes, same.whole_passes), (0, 0));
-        assert_eq!(same.pages, first.pages);
+        assert_eq!(same.runs, first.runs);
 
         // a word in chapter two: one region, the other pages stay the same files
         let edited = report.replace("\\lipsum[1-6]", "Word. \\lipsum[1-6]");
@@ -918,19 +1067,19 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
             cache.clone(),
             vec![(main.clone(), edited.clone())],
         );
-        let out = doc.update(&s, &cancel, &mut |_| {});
+        let out = doc.update(&s, &ctl, &mut |_| {});
         assert!(out.done, "{}", out.log);
         assert_eq!((out.region_passes, out.whole_passes), (1, 0));
-        assert_eq!(out.pages.len(), total);
-        let changed = out.pages.iter().zip(&first.pages).filter(|(a, b)| a != b);
-        assert!(changed.count() < total / 2);
+        assert_eq!(count(&out), total);
+        let kept = out.runs.iter().filter(|r| first.runs[0].sheet == r.sheet);
+        assert_eq!(kept.count(), out.runs.len() - 1);
 
         // the result looks like a run over the whole document
         let check = |doc: &ExactDoc, s: &LiveSpec, skip: Option<usize>| {
             let mut fresh = ExactDoc::default();
             let mut s = s.clone();
             s.cache_dir = dir.path().join("fresh");
-            fresh.update(&s, &AtomicBool::new(false), &mut |_| {});
+            fresh.update(&s, &Control::default(), &mut |_| {});
             assert_eq!(fresh.segments.len(), doc.segments.len());
             for (k, (a, b)) in fresh.segments.iter().zip(&doc.segments).enumerate() {
                 assert_eq!(a.end, b.end, "state after region {k}");
@@ -965,16 +1114,16 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
             vec![(main.clone(), edited.clone()), one.clone()],
         );
         let mut steps = 0;
-        let out = doc.update(&s, &cancel, &mut |p| {
+        let out = doc.update(&s, &ctl, &mut |p| {
             steps += 1;
-            assert!(!p.pages.is_empty());
+            assert!(!p.runs.is_empty());
         });
         assert!(out.done && steps > 0);
-        assert!(out.pages.len() > total);
+        assert!(count(&out) > total);
         // the table of contents follows in an idle moment
         assert!(doc.needs_settling());
         check(&doc, &s, Some(1));
-        assert!(doc.settle(&s, &cancel).done && !doc.needs_settling());
+        assert!(doc.settle(&s, &ctl.cancel).done && !doc.needs_settling());
         check(&doc, &s, None);
 
         // a new chapter, and one removed
@@ -989,17 +1138,17 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
             cache.clone(),
             vec![(main.clone(), moved), one],
         );
-        assert!(doc.update(&s, &cancel, &mut |_| {}).done);
+        assert!(doc.update(&s, &ctl, &mut |_| {}).done);
         assert!(doc.needs_settling());
         check(&doc, &s, Some(1));
-        assert!(doc.settle(&s, &cancel).done);
+        assert!(doc.settle(&s, &ctl.cancel).done);
         check(&doc, &s, None);
 
         // an error keeps the document on screen and is reported in the right file
         let broken = report.replace("\\lipsum[1-6]", "\\nope \\lipsum[1-6]");
         let s = spec(main.clone(), cache, vec![(main.clone(), broken)]);
-        let out = doc.update(&s, &cancel, &mut |_| {});
-        assert!(!out.pages.is_empty());
+        let out = doc.update(&s, &ctl, &mut |_| {});
+        assert!(out.done && count(&out) >= total);
         let err = out
             .diagnostics
             .iter()
@@ -1007,6 +1156,33 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
             .expect("error reported");
         assert_eq!(err.file.as_deref(), Some(main.as_path()));
         assert_eq!(err.line, Some(12));
+        // unchanged text with an error is not set again
+        let again = doc.update(&s, &ctl, &mut |_| {});
+        assert_eq!((again.region_passes, again.whole_passes), (0, 0));
+    }
+
+    #[test]
+    fn maps_lines_that_moved() {
+        let run = PageRun {
+            sheet: Sheet {
+                pdf: "a.pdf".into(),
+                synctex: None,
+                shadow: None,
+            },
+            first: 0,
+            count: 1,
+            lines: vec![LineRange {
+                file: "a.tex".into(),
+                from: 12,
+                to: 20,
+                delta: 2,
+            }],
+        };
+        let f = Path::new("a.tex");
+        assert_eq!(run.line_now(f, 10), 12);
+        assert_eq!(run.line_built(f, 12), Some((10, 0)));
+        assert_eq!(run.line_built(f, 25), Some((18, 5)));
+        assert_eq!(run.line_built(Path::new("b.tex"), 1), None);
     }
 
     #[test]
@@ -1026,7 +1202,7 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
             "$pdflatex = 'pdflatex -recorder %O %S';\n",
         )
         .unwrap();
-        let cancel = AtomicBool::new(false);
+        let ctl = Control::default();
         let req = crate::runner::BuildRequest {
             engine: Engine::Pdflatex,
             mode: crate::BuildMode::Full,
@@ -1037,7 +1213,7 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
             extra_args: vec![],
             env: vec![],
         };
-        let built = crate::runner::run_full(&req, &dir.path().join("scratch"), &cancel);
+        let built = crate::runner::run_full(&req, &dir.path().join("scratch"), &ctl.cancel);
         assert!(built.exit_ok, "{}", built.log);
         assert!(p.join("main.pdf").is_file());
 
@@ -1045,9 +1221,10 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
         let cache = dir.path().join("cache");
         assert!(doc.adopt_full_build(Engine::Pdflatex, &main, &cache, &built));
         assert!(doc.segments.len() >= 5);
+        assert!(ExactDoc::default().adopt_existing(&main, &cache));
         let edited = REPORT.replace("\\lipsum[1-6]", "Word. \\lipsum[1-6]");
         let s = spec(main.clone(), cache, vec![(main, edited)]);
-        let out = doc.update(&s, &cancel, &mut |_| {});
+        let out = doc.update(&s, &ctl, &mut |_| {});
         assert!(out.done, "{}", out.log);
         assert_eq!((out.region_passes, out.whole_passes), (1, 0));
     }

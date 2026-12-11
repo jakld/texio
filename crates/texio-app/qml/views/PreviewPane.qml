@@ -7,18 +7,21 @@ import texio
 Rectangle {
     id: root
 
-    property url source
+    // Pages to show (see PdfView.pages).
+    property string pages: "[]"
     property bool live: true
     property bool busy: false
     // Keystroke-to-preview time of the last live update in ms, -1 if unknown.
     property int latency: -1
     property real zoom: 1.0
     property bool fitToWidth: true
-    readonly property bool hasDocument: source.toString().length > 0
+    readonly property bool hasDocument: pages.length > 2
     readonly property var view: viewLoader.item
     readonly property real effectiveZoom: view ? view.renderScale : zoom
 
     signal pageClicked(int page, real x, real y)
+    // New pages are on screen.
+    signal updated()
 
     function setZoom(z) {
         zoom = Math.min(4, Math.max(0.25, z))
@@ -143,7 +146,8 @@ Rectangle {
                 active: root.hasDocument
                 source: "PdfView.qml"
                 onLoaded: {
-                    item.source = Qt.binding(() => root.source)
+                    item.pages = Qt.binding(() => root.pages)
+                    item.updated.connect(root.updated)
                     item.zoom = Qt.binding(() => root.zoom)
                     item.fitToWidth = Qt.binding(() => root.fitToWidth)
                     item.pageClicked.connect(root.pageClicked)

@@ -193,8 +193,8 @@ QtObject {
                 check("pdf view loaded", v !== null)
                 if (!v)
                     return 10
-                check("pdf view shows current pdf", v.ready && v.shown.source.toString() === workspace.pdfUrl,
-                      (v.shown ? v.shown.source : "none") + " vs " + workspace.pdfUrl)
+                check("pdf view shows current pdf", v.ready && v.documents[workspace.pdfUrl] !== undefined,
+                      Object.keys(v.documents).join(" ") + " vs " + workspace.pdfUrl)
                 check("one delegate per page", v.pageCount >= 1 && v.count === v.pageCount,
                       v.count + " / " + v.pageCount)
                 check("fit to width", Math.abs(v.renderScale * v.maxPageWidthPt - (v.width - 2 * v.sideMargin)) < 1,

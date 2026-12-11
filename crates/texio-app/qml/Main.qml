@@ -364,7 +364,18 @@ ApplicationWindow {
                         live: controller.livePreview
                         busy: workspace.building || workspace.previewing
                         latency: window.previewLatency
-                        source: workspace.pdfUrl
+                        pages: workspace.pagesJson
+                        onUpdated: {
+                            if (!workspace.liveBuild)
+                                return
+                            if (window.lastEditTime > 0) {
+                                window.previewLatency = Date.now() - window.lastEditTime
+                                window.lastEditTime = 0
+                            }
+                            // Keep the part being edited in view.
+                            if (editorPane.currentEditor)
+                                followTimer.restart()
+                        }
                         onPageClicked: (page, x, y) => window.syncFromPdf(page, x, y)
                         SplitView.preferredWidth: Math.round(mainSplit.width * 0.42)
                         SplitView.minimumWidth: 280
@@ -413,21 +424,13 @@ ApplicationWindow {
                 window.statusText = workspace.buildSummary
         }
         function onRootPathChanged() {
-            // Show something right away when the project has no PDF yet (checked after
-            // openFolder() has looked for an existing PDF).
+            // Without a PDF that the live preview can build on, set the document once in the
+            // background, so the first edit is fast (checked after openFolder() has looked for
+            // an existing PDF).
             Qt.callLater(() => {
-                if (controller.livePreview && workspace.pdfUrl.length === 0)
+                if (controller.livePreview && !workspace.previewReady)
                     liveTimer.restart()
             })
-        }
-        function onPdfSerialChanged() {
-            if (workspace.liveBuild && window.lastEditTime > 0) {
-                window.previewLatency = Date.now() - window.lastEditTime
-                window.lastEditTime = 0
-            }
-            // Keep the part being edited in view (after the new document is laid out).
-            if (workspace.liveBuild && editorPane.currentEditor)
-                followTimer.restart()
         }
         function onBuildStateChanged() {
             // Surface problems after a failed full build, like other LaTeX editors do.
@@ -440,7 +443,7 @@ ApplicationWindow {
 
     Timer {
         id: followTimer
-        interval: 150
+        interval: 50
         onTriggered: if (editorPane.currentEditor)
             window.syncToPdf(window.currentPath, editorPane.currentEditor.cursorLine, true)
     }
@@ -454,6 +457,15 @@ ApplicationWindow {
             editorPane.flushAll()
             workspace.liveUpdate(controller.engine)
         }
+    }
+
+    // Contents lists and page references follow once nobody has typed for a while.
+    Timer {
+        id: settleTimer
+        interval: 4000
+        running: workspace.previewStale && controller.livePreview && !workspace.building
+                 && !workspace.previewing && !liveTimer.running
+        onTriggered: workspace.settle(controller.engine)
     }
 
     Timer {

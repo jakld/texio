@@ -11,16 +11,6 @@ use texio_synctex::Synctex;
 
 use crate::workspace::qobject;
 
-/// Where the SyncTeX data of the displayed PDF comes from.
-#[derive(Debug, Clone)]
-pub struct SyncSource {
-    pub file: PathBuf,
-    /// Directory the engine ran in (relative input paths resolve against it).
-    pub cwd: PathBuf,
-    /// Path prefix to replace (live builds compile unsaved files from the shadow dir).
-    pub remap: Option<(PathBuf, PathBuf)>,
-}
-
 #[derive(Serialize)]
 struct Rect {
     page: u32,
@@ -41,46 +31,91 @@ fn qs(s: &str) -> QString {
 }
 
 impl qobject::Workspace {
-    /// Parses the SyncTeX file of the displayed PDF once.
-    fn synctex(mut self: Pin<&mut Self>) -> Option<&Synctex> {
-        if self.rust().synctex_parsed.is_none() {
-            let source = self.rust().synctex.clone()?;
-            let mut parsed = Synctex::open(&source.file, &source.cwd).ok()?;
-            if let Some((from, to)) = &source.remap {
-                parsed.remap_prefix(from, to);
-            }
-            self.as_mut().rust_mut().synctex_parsed = Some(parsed);
-        }
-        self.rust_mut().get_mut().synctex_parsed.as_ref()
+    /// The SyncTeX data of the displayed run `k`, parsed once per file.
+    fn synctex(mut self: Pin<&mut Self>, k: usize) -> Option<&Synctex> {
+        let sheet = self.rust().build.shown.get(k)?.sheet.clone();
+        let file = sheet.synctex?;
+        let main = PathBuf::from(self.main_file().to_string());
+        let base = main.parent().map(Path::to_path_buf).unwrap_or_default();
+        self.as_mut()
+            .rust_mut()
+            .get_mut()
+            .synctex
+            .entry(file.clone())
+            .or_insert_with(|| {
+                let mut parsed = Synctex::open(&file, &base).ok()?;
+                if let Some(shadow) = &sheet.shadow {
+                    parsed.remap_prefix(shadow, &base);
+                }
+                Some(parsed)
+            });
+        self.rust_mut().get_mut().synctex.get(&file)?.as_ref()
     }
 
-    pub fn forward_search(self: Pin<&mut Self>, path: &QString, line: i32) -> QString {
+    /// Finds a source line in the displayed pages. The run whose text contains the line knows
+    /// where it is; the line numbers in its SyncTeX data may be older than today's text.
+    pub fn forward_search(mut self: Pin<&mut Self>, path: &QString, line: i32) -> QString {
         let path = PathBuf::from(path.to_string());
-        let Some(sync) = self.synctex() else {
-            return qs("[]");
-        };
-        let rects: Vec<Rect> = sync
-            .forward(&path, line.max(1) as u32)
-            .into_iter()
-            .map(|r| Rect {
-                page: r.page,
-                x: r.x,
-                y: r.y,
-                width: r.width,
-                height: r.height,
-            })
-            .collect();
-        qs(&serde_json::to_string(&rects).unwrap_or_else(|_| "[]".into()))
+        let line = line.max(1) as u32;
+        let mut runs: Vec<(u32, usize, u32, u32)> = Vec::new(); // distance, run, offset, line
+        let mut offset = 0;
+        for (k, r) in self.rust().build.shown.iter().enumerate() {
+            if r.lines.is_empty() {
+                runs.push((0, k, offset, line));
+            } else if let Some((built, distance)) = r.line_built(&path, line) {
+                runs.push((distance, k, offset, built));
+            }
+            offset = offset.saturating_add(r.count);
+        }
+        runs.sort();
+        for (_, k, offset, line) in runs.into_iter().take(3) {
+            let (first, count) = {
+                let r = &self.rust().build.shown[k];
+                (r.first, r.count)
+            };
+            let Some(sync) = self.as_mut().synctex(k) else {
+                continue;
+            };
+            let rects: Vec<Rect> = sync
+                .forward(&path, line)
+                .into_iter()
+                .filter(|r| r.page >= first && r.page - first < count)
+                .map(|r| Rect {
+                    page: r.page - first + offset,
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height,
+                })
+                .collect();
+            if !rects.is_empty() {
+                return qs(&serde_json::to_string(&rects).unwrap_or_else(|_| "[]".into()));
+            }
+        }
+        qs("[]")
     }
 
-    pub fn inverse_search(self: Pin<&mut Self>, page: i32, x: f64, y: f64) -> QString {
-        let Some(sync) = self.synctex() else {
+    pub fn inverse_search(mut self: Pin<&mut Self>, page: i32, x: f64, y: f64) -> QString {
+        let page = page.max(0) as u32;
+        let mut offset = 0u32;
+        let found = self.rust().build.shown.iter().position(|r| {
+            let here = page - offset < r.count;
+            if !here {
+                offset += r.count;
+            }
+            here
+        });
+        let Some(k) = found else {
             return QString::default();
         };
-        match sync.inverse(page.max(0) as u32, x, y) {
+        let run = self.rust().build.shown[k].clone();
+        let Some(sync) = self.as_mut().synctex(k) else {
+            return QString::default();
+        };
+        match sync.inverse(page - offset + run.first, x, y) {
             Some(loc) if Path::new(&loc.file).is_file() => qs(&serde_json::to_string(&Location {
+                line: run.line_now(&loc.file, loc.line),
                 path: loc.file.to_string_lossy().into_owned(),
-                line: loc.line,
             })
             .unwrap_or_default()),
             _ => QString::default(),
