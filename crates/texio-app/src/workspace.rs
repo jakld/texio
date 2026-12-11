@@ -158,6 +158,20 @@ pub mod qobject {
         #[cxx_name = "liveUpdate"]
         fn live_update(self: Pin<&mut Workspace>, engine: &QString);
 
+        /// Forward search: JSON list of rectangles `{page, x, y, width, height}` (PDF points).
+        #[qinvokable]
+        #[cxx_name = "forwardSearch"]
+        fn forward_search(self: Pin<&mut Workspace>, path: &QString, line: i32) -> QString;
+
+        /// Inverse search: JSON `{path, line}` or an empty string.
+        #[qinvokable]
+        #[cxx_name = "inverseSearch"]
+        fn inverse_search(self: Pin<&mut Workspace>, page: i32, x: f64, y: f64) -> QString;
+
+        /// Completion for the current line up to the cursor: JSON `{start, items}` or "".
+        #[qinvokable]
+        fn complete(self: &Workspace, before: &QString) -> QString;
+
         #[qinvokable]
         #[cxx_name = "cancelBuild"]
         fn cancel_build(self: Pin<&mut Workspace>);
@@ -206,8 +220,11 @@ pub struct WorkspaceRust {
     warning_count: i32,
     build_millis: i32,
     pub(crate) build: crate::build_ops::BuildState,
-    /// SyncTeX data of the PDF on screen.
-    pub(crate) synctex_file: Option<PathBuf>,
+    /// SyncTeX data of the PDF on screen, parsed on first use.
+    pub(crate) synctex: Option<crate::sync_ops::SyncSource>,
+    pub(crate) synctex_parsed: Option<texio_synctex::Synctex>,
+    /// Labels, citations and definitions for completion (refreshed with the outline).
+    pub(crate) index: texio_core::completion::ProjectIndex,
 
     pub(crate) root: Option<PathBuf>,
     expanded: HashSet<PathBuf>,
@@ -240,7 +257,9 @@ impl Default for WorkspaceRust {
             warning_count: 0,
             build_millis: 0,
             build: Default::default(),
-            synctex_file: None,
+            synctex: None,
+            synctex_parsed: None,
+            index: Default::default(),
             root: None,
             expanded: HashSet::new(),
             docs: Vec::new(),
@@ -632,6 +651,10 @@ impl qobject::Workspace {
         let json = match self.rust().effective_root() {
             Some(root) => {
                 let buffers = self.rust().buffers();
+                self.as_mut().rust_mut().index = texio_core::completion::ProjectIndex::build(
+                    &root,
+                    &BufferedSources { buffers: &buffers },
+                );
                 let items: Vec<OutlineItem> =
                     outline(&root, &BufferedSources { buffers: &buffers })
                         .into_iter()

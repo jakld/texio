@@ -165,6 +165,76 @@ QtObject {
                 check("typing burst coalesces", workspace.pdfSerial - buildsBefore <= 2,
                       String(workspace.pdfSerial - buildsBefore))
                 return 10
+            },
+            // ── M4: SyncTeX (on the live build, i.e. through the shadow directory) ──
+            () => {
+                const main = workspace.mainFile
+                const rects = JSON.parse(workspace.forwardSearch(main, 16))
+                check("forward search finds edited line", rects.length > 0 && rects[0].page === 0, JSON.stringify(rects))
+                if (rects.length > 0) {
+                    const r = rects[0]
+                    const loc = JSON.parse(workspace.inverseSearch(r.page, r.x + 20, r.y + r.height / 2) || "{}")
+                    check("inverse search maps back to project file", loc.path === main && loc.line === 16,
+                          JSON.stringify(loc))
+                }
+                const math = workspace.rootPath + "/chapters/math.tex"
+                check("forward search into included file", JSON.parse(workspace.forwardSearch(math, 4)).length > 0)
+                window.syncFromPdf(0, 200, 140)
+                return 50
+            },
+            // ── M4: completion ──
+            () => {
+                workspace.refreshOutline()
+                const refs = JSON.parse(workspace.complete("siehe \\ref{sec") || "{}")
+                const labels = (refs.items || []).map(i => i.label)
+                check("label completion", labels.indexOf("sec:intro") >= 0 && labels.indexOf("sec:math") >= 0,
+                      JSON.stringify(labels))
+                const cites = JSON.parse(workspace.complete("\\cite{kn") || "{}")
+                check("citation completion from .bib", cites.items && cites.items[0].label === "knuth1984"
+                      && cites.items[0].detail.indexOf("book") >= 0, JSON.stringify(cites))
+                const e = editor()
+                e.goToLine(13, 1)
+                e.textEdit.insert(e.textEdit.cursorPosition, "\n")
+                e.textEdit.cursorPosition = e.positionOfLine(13)
+                e.textEdit.insert(e.textEdit.cursorPosition, "\\subsec")
+                return 50
+            },
+            () => {
+                const e = editor()
+                check("popup opens while typing a command", e.completing, JSON.stringify(e.completionItems.slice(0, 3)))
+                e.acceptCompletion(0)
+                const line = e.textEdit.getText(e.lineStart(e.textEdit.cursorPosition), e.lineEnd(e.textEdit.cursorPosition))
+                check("accepting inserts command with braces", line === "\\subsection{}", JSON.stringify(line))
+                check("cursor inside braces", e.textEdit.getText(e.textEdit.cursorPosition - 1, e.textEdit.cursorPosition + 1) === "{}")
+                e.textEdit.insert(e.textEdit.cursorPosition, "Neu")
+                e.textEdit.cursorPosition = e.lineEnd(e.textEdit.cursorPosition)
+                e.textEdit.insert(e.textEdit.cursorPosition, " \\ref")
+                e.textEdit.insert(e.textEdit.cursorPosition, "{")
+                return 50
+            },
+            () => {
+                const e = editor()
+                // the editor's own "{" auto-pairing runs on key presses only; emulate the pair
+                e.textEdit.insert(e.textEdit.cursorPosition, "}")
+                e.textEdit.cursorPosition -= 1
+                e.updateCompletion(true)
+                check("label popup inside \\ref{}", e.completing && e.completionItems[0].kind === "label")
+                e.acceptCompletion(0)
+                const line = e.textEdit.getText(e.lineStart(e.textEdit.cursorPosition), e.lineEnd(e.textEdit.cursorPosition))
+                check("label inserted without doubling brace", /\\ref\{[a-z:]+\}$/.test(line), JSON.stringify(line))
+                e.textEdit.cursorPosition = e.lineEnd(e.textEdit.cursorPosition)
+                e.textEdit.insert(e.textEdit.cursorPosition, "\n\\begin{ite}")
+                e.textEdit.cursorPosition -= 1
+                e.updateCompletion(false)
+                const items = e.completionItems.map(i => i.label)
+                check("environment popup", items[0] === "itemize", JSON.stringify(items))
+                e.acceptCompletion(0)
+                const after = e.textEdit.getText(e.textEdit.cursorPosition - 20, e.textEdit.cursorPosition + 20)
+                check("environment accepted with \\end", after.indexOf("\\begin{itemize}\n") >= 0
+                      && after.indexOf("\\end{itemize}") >= 0, JSON.stringify(after))
+                // leave a popup open for the final screenshot
+                e.textEdit.insert(e.textEdit.cursorPosition, "\\item \\te")
+                return 100
             }
         ]
         // let the window finish opening the project first

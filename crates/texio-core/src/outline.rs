@@ -113,7 +113,7 @@ fn walk(
     }
 }
 
-fn skip_optional(s: &str) -> &str {
+pub(crate) fn skip_optional(s: &str) -> &str {
     let t = s.trim_start();
     if t.starts_with('[')
         && let Some(end) = t.find(']')
@@ -124,7 +124,7 @@ fn skip_optional(s: &str) -> &str {
 }
 
 /// Content of a balanced `{…}` group at the start of `s` (after whitespace).
-fn group(s: &str) -> Option<&str> {
+pub(crate) fn group(s: &str) -> Option<&str> {
     let t = s.trim_start();
     if !t.starts_with('{') {
         return None;

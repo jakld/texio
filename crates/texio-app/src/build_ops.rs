@@ -15,6 +15,7 @@ use texio_build::runner::{self, BuildOutcome, BuildRequest};
 use texio_build::{BuildMode, Engine};
 use texio_core::paths;
 
+use crate::sync_ops::SyncSource;
 use crate::workspace::qobject;
 
 pub enum JobKind {
@@ -324,15 +325,37 @@ impl qobject::Workspace {
             true
         };
         if show && let Some(pdf) = &out.pdf {
-            self.as_mut().show_pdf(pdf, &job.project_dir);
-        }
-        if show && let Some(synctex) = &out.synctex {
-            self.as_mut().rust_mut().synctex_file = Some(synctex.clone());
+            let sync = out.synctex.as_ref().map(|file| match &job.kind {
+                JobKind::Full(req) => SyncSource {
+                    file: file.clone(),
+                    cwd: req.cwd.clone(),
+                    remap: None,
+                },
+                JobKind::Live(spec) => {
+                    let base = spec
+                        .main
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_default();
+                    SyncSource {
+                        file: file.clone(),
+                        cwd: base.clone(),
+                        remap: Some((spec.cache_dir.join("shadow"), base)),
+                    }
+                }
+            });
+            self.as_mut().show_pdf(pdf, &job.project_dir, sync);
         }
     }
 
-    /// Copies `pdf` to a fresh file in the cache and points the viewer at it.
-    pub(crate) fn show_pdf(mut self: Pin<&mut Self>, pdf: &Path, project_dir: &Path) {
+    /// Copies `pdf` (and its SyncTeX data) to fresh files in the cache and points the viewer
+    /// at them, so the next build can overwrite the originals while they are displayed.
+    pub(crate) fn show_pdf(
+        mut self: Pin<&mut Self>,
+        pdf: &Path,
+        project_dir: &Path,
+        sync: Option<SyncSource>,
+    ) {
         let serial = {
             let mut rust = self.as_mut().rust_mut();
             rust.build.view_serial += 1;
@@ -345,13 +368,24 @@ impl qobject::Workspace {
             self.message(&qs(&format!("Could not read {}: {e}", pdf.display())), true);
             return;
         }
+        let sync = sync.and_then(|mut s| {
+            let copy = view_dir.join(format!("{serial}.synctex.gz"));
+            std::fs::copy(&s.file, &copy).ok()?;
+            s.file = copy;
+            Some(s)
+        });
+        {
+            let mut rust = self.as_mut().rust_mut();
+            rust.synctex = sync;
+            rust.synctex_parsed = None;
+        }
         // Remove copies the viewer no longer needs (ignore failures: they may still be open).
         if let Ok(entries) = std::fs::read_dir(&view_dir) {
             for e in entries.flatten() {
                 let old = e
-                    .path()
-                    .file_stem()
-                    .and_then(|s| s.to_str())
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.split('.').next())
                     .and_then(|s| s.parse::<i32>().ok())
                     .is_some_and(|n| n < serial - 2);
                 if old {
@@ -375,10 +409,12 @@ impl qobject::Workspace {
         let synctex = main.with_extension("synctex.gz");
         if pdf.is_file() {
             let project = self.project_dir().unwrap_or_default();
-            self.as_mut().show_pdf(&pdf, &project);
-            if synctex.is_file() {
-                self.as_mut().rust_mut().synctex_file = Some(synctex);
-            }
+            let sync = synctex.is_file().then(|| SyncSource {
+                file: synctex,
+                cwd: main.parent().map(Path::to_path_buf).unwrap_or_default(),
+                remap: None,
+            });
+            self.as_mut().show_pdf(&pdf, &project, sync);
         } else {
             self.as_mut().set_pdf_url(QString::default());
         }

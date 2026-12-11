@@ -19,6 +19,70 @@ Item {
     property bool loaded: false
 
     signal edited()
+    // Ctrl+click: show this source line in the PDF.
+    signal syncRequested(int line)
+
+    // ── Completion ─────────────────────────────────────────────────────────────
+    property var completionItems: []
+    property int completionStart: -1
+    property int completionIndex: 0
+    readonly property bool completing: completionItems.length > 0
+
+    function closeCompletion() {
+        completionItems = []
+        completionStart = -1
+    }
+
+    // Asks the workspace what fits the text before the cursor; `manual` also opens the list
+    // for an empty prefix (Ctrl+Space).
+    function updateCompletion(manual) {
+        if (!editor.activeFocus || editor.selectedText.length > 0) {
+            closeCompletion()
+            return
+        }
+        const pos = editor.cursorPosition
+        const start = lineStart(pos)
+        const before = editor.getText(start, pos)
+        const json = workspace.complete(before)
+        if (json.length === 0) {
+            closeCompletion()
+            return
+        }
+        const result = JSON.parse(json)
+        // Plain "\" opens the command list only on request or after a letter.
+        if (!manual && !completing && before.endsWith("\\")) {
+            closeCompletion()
+            return
+        }
+        completionStart = start + result.start
+        completionItems = result.items
+        completionIndex = 0
+    }
+
+    function lineOfPosition(pos) {
+        return editor.getText(0, pos).split("\n").length
+    }
+
+    function acceptCompletion(index) {
+        const item = completionItems[index]
+        if (!item)
+            return
+        const start = completionStart
+        const isBegin = item.kind === "environment"
+            && editor.getText(Math.max(0, start - 7), start) === "\\begin{"
+        let end = editor.cursorPosition
+        // The closing brace from auto-pairing is already there.
+        if (item.insert.endsWith("}") && editor.getText(end, end + 1) === "}")
+            end += 1
+        closeCompletion()
+        editor.remove(start, end)
+        editor.insert(start, item.insert)
+        editor.cursorPosition = start + item.insert.length - item.cursor_back
+        if ((item.kind === "label" || item.kind === "citation") && editor.getText(editor.cursorPosition, editor.cursorPosition + 1) === "}")
+            editor.cursorPosition += 1
+        if (isBegin)
+            root.newline()
+    }
 
     // ── Sync with the Rust document (debounced; flush() before saving or building) ──
     function flush() {
@@ -303,16 +367,55 @@ Item {
             selectedTextColor: Theme.textPrimary
 
             onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
+            onCursorPositionChanged: {
+                if (root.completing && (cursorPosition < root.completionStart
+                        || getText(root.completionStart, cursorPosition).indexOf("\n") >= 0))
+                    root.closeCompletion()
+            }
+            onActiveFocusChanged: if (!activeFocus) root.closeCompletion()
             onTextChanged: {
                 if (root.loaded) {
                     syncTimer.restart()
                     root.edited()
+                    if (activeFocus)
+                        Qt.callLater(root.updateCompletion, false)
+                }
+            }
+
+            TapHandler {
+                acceptedModifiers: Qt.ControlModifier
+                onTapped: eventPoint => {
+                    const pos = editor.positionAt(eventPoint.position.x, eventPoint.position.y)
+                    root.syncRequested(root.lineOfPosition(pos))
                 }
             }
 
             Keys.onPressed: event => {
                 const ctrl = event.modifiers & Qt.ControlModifier
-                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                if (root.completing) {
+                    const n = root.completionItems.length
+                    if (event.key === Qt.Key_Down) {
+                        root.completionIndex = (root.completionIndex + 1) % n
+                        event.accepted = true
+                        return
+                    } else if (event.key === Qt.Key_Up) {
+                        root.completionIndex = (root.completionIndex + n - 1) % n
+                        event.accepted = true
+                        return
+                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) {
+                        root.acceptCompletion(root.completionIndex)
+                        event.accepted = true
+                        return
+                    } else if (event.key === Qt.Key_Escape) {
+                        root.closeCompletion()
+                        event.accepted = true
+                        return
+                    }
+                }
+                if (ctrl && event.key === Qt.Key_Space) {
+                    root.updateCompletion(true)
+                    event.accepted = true
+                } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                         && !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))) {
                     root.newline()
                     event.accepted = true
@@ -355,6 +458,88 @@ Item {
                     verbatim: Theme.textSecondary,
                     heading: Theme.textPrimary
                 })
+            }
+        }
+    }
+
+    // ── Completion popup (solid surface, no translucency) ──────────────────────
+    Rectangle {
+        id: completionPopup
+        visible: root.completing
+        z: 10
+        readonly property real anchorX: gutter.width + editor.cursorRectangle.x - flick.contentX
+        readonly property real below: editor.cursorRectangle.y - flick.contentY + root.lineHeight + 4
+        width: 340
+        height: Math.min(completionList.contentHeight, 8 * 28) + 2 * Theme.space1
+        x: Math.max(0, Math.min(anchorX - Theme.space6, root.width - width - Theme.space2))
+        y: below + height < root.height ? below : Math.max(0, below - root.lineHeight - height - 8)
+        radius: Theme.radiusCard
+        color: Theme.elevatedBackground
+        border.width: Theme.hairline
+        border.color: Theme.controlBorder
+
+        ListView {
+            id: completionList
+            anchors.fill: parent
+            anchors.margins: Theme.space1
+            clip: true
+            model: root.completionItems
+            currentIndex: root.completionIndex
+            boundsBehavior: Flickable.StopAtBounds
+            highlightMoveDuration: 0
+            ScrollBar.vertical: ScrollBar {}
+
+            delegate: Rectangle {
+                id: entry
+                required property var modelData
+                required property int index
+                readonly property bool current: index === root.completionIndex
+                width: completionList.width
+                height: 28
+                radius: Theme.radiusControl
+                color: current ? Theme.accent : (entryHover.hovered ? Theme.fillHover : "transparent")
+
+                HoverHandler { id: entryHover }
+                TapHandler { onTapped: root.acceptCompletion(entry.index) }
+
+                Row {
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.space2
+                    anchors.rightMargin: Theme.space2
+                    spacing: Theme.space2
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18
+                        height: 18
+                        radius: 4
+                        color: entry.current ? Qt.rgba(1, 1, 1, 0.2) : Theme.fillHover
+                        UiText {
+                            anchors.centerIn: parent
+                            text: ({ command: "\\", environment: "E", label: "L", citation: "B" })[entry.modelData.kind]
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: entry.current ? Theme.textOnAccent : Theme.accent
+                        }
+                    }
+                    UiText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, parent.width * 0.55)
+                        text: entry.modelData.label
+                        elide: Text.ElideRight
+                        font.family: Theme.fontMono
+                        font.pixelSize: Theme.sizeCallout
+                        color: entry.current ? Theme.textOnAccent : Theme.textPrimary
+                    }
+                    UiText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - x
+                        text: entry.modelData.detail
+                        elide: Text.ElideRight
+                        font.pixelSize: Theme.sizeSubheadline
+                        color: entry.current ? Theme.textOnAccent : Theme.textSecondary
+                    }
+                }
             }
         }
     }

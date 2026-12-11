@@ -30,12 +30,33 @@ ListView {
     signal pageClicked(int page, real x, real y)
     signal loadFailed(string reason)
 
+    // Highlighted rectangle after a forward search (PDF points), fades out.
+    property int markPage: -1
+    property rect markRect
+
     function scrollToPoint(page, yPt) {
         if (page < 0 || page >= pageModel.count)
             return
         positionViewAtIndex(page, ListView.Beginning)
-        contentY = Math.max(originY, contentY - pageGap / 2 + yPt * renderScale - height / 3)
+        contentY = Math.max(originY, contentY + yPt * renderScale - height / 3)
         returnToBounds()
+    }
+
+    // Scrolls only when (page, yPt) is outside the visible area.
+    function revealPoint(page, yPt) {
+        const item = itemAtIndex(page)
+        if (item) {
+            const y = item.y + yPt * renderScale
+            if (y >= contentY + 24 && y <= contentY + height - 24)
+                return
+        }
+        scrollToPoint(page, yPt)
+    }
+
+    function mark(page, x, y, w, h) {
+        markPage = page
+        markRect = Qt.rect(x, y, w, h)
+        markFade.restart()
     }
 
     function syncPageModel(count) {
@@ -70,6 +91,17 @@ ListView {
 
     onSourceChanged: load(source)
     Component.onCompleted: load(source)
+
+    NumberAnimation {
+        id: markFade
+        property real value: 1
+        target: markFade
+        property: "value"
+        from: 1
+        to: 0
+        duration: Theme.reduceMotion ? 1 : 1800
+        easing.type: Easing.InQuad
+    }
 
     PdfDocument {
         id: docA
@@ -122,6 +154,19 @@ ListView {
                 fillMode: Image.Stretch
                 sourceSize.width: Math.round(paper.width * Screen.devicePixelRatio)
                 sourceSize.height: Math.round(paper.height * Screen.devicePixelRatio)
+            }
+
+            Rectangle {
+                visible: view.markPage === slot.index && opacity > 0
+                x: view.markRect.x * view.renderScale - 2
+                y: view.markRect.y * view.renderScale - 2
+                width: view.markRect.width * view.renderScale + 4
+                height: view.markRect.height * view.renderScale + 4
+                radius: 3
+                color: "transparent"
+                border.width: 2
+                border.color: Theme.accent
+                opacity: markFade.running ? markFade.value : 0
             }
 
             MouseArea {

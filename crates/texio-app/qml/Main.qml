@@ -122,6 +122,33 @@ ApplicationWindow {
         }
     }
 
+    // Forward search: show `line` of `path` in the PDF.
+    function syncToPdf(path, line, quiet) {
+        if (path.length === 0 || !previewPane.hasDocument)
+            return false
+        const rects = JSON.parse(workspace.forwardSearch(path, line))
+        if (rects.length === 0) {
+            if (!quiet)
+                toast.show(qsTr("No position in the PDF for this line yet. Build first."), false)
+            return false
+        }
+        if (!window.previewVisible)
+            window.previewVisible = true
+        previewPane.showRect(rects[0], quiet)
+        return true
+    }
+
+    // Inverse search: open the source of a point in the PDF.
+    function syncFromPdf(page, x, y) {
+        const json = workspace.inverseSearch(page, x, y)
+        if (json.length === 0) {
+            toast.show(qsTr("No source location found here."), false)
+            return
+        }
+        const loc = JSON.parse(json)
+        window.openPathAt(loc.path, loc.line)
+    }
+
     function openPathAt(path, line) {
         const id = workspace.openFile(path)
         if (id > 0)
@@ -317,6 +344,7 @@ ApplicationWindow {
                         onCloseRequested: id => window.requestCloseTab(id)
                         onOpenFolderRequested: folderDialog.open()
                         onNewFileRequested: workspace.newFile()
+                        onSyncRequested: (docId, line) => window.syncToPdf(workspace.tabPath(docId), line, false)
                         onEdited: {
                             outlineTimer.restart()
                             window.lastEditTime = Date.now()
@@ -331,6 +359,7 @@ ApplicationWindow {
                         busy: workspace.building || workspace.previewing
                         latency: window.previewLatency
                         source: workspace.pdfUrl
+                        onPageClicked: (page, x, y) => window.syncFromPdf(page, x, y)
                         SplitView.preferredWidth: Math.round(mainSplit.width * 0.42)
                         SplitView.minimumWidth: 280
                     }
@@ -382,6 +411,9 @@ ApplicationWindow {
                 window.previewLatency = Date.now() - window.lastEditTime
                 window.lastEditTime = 0
             }
+            // Keep the part being edited in view (after the new document is laid out).
+            if (workspace.liveBuild && editorPane.currentEditor)
+                followTimer.restart()
         }
         function onBuildStateChanged() {
             // Surface problems after a failed full build, like other LaTeX editors do.
@@ -390,6 +422,13 @@ ApplicationWindow {
                 bottomPanel.currentIndex = workspace.errorCount > 0 || workspace.buildLog.length === 0 ? 0 : 1
             }
         }
+    }
+
+    Timer {
+        id: followTimer
+        interval: 150
+        onTriggered: if (editorPane.currentEditor)
+            window.syncToPdf(window.currentPath, editorPane.currentEditor.cursorLine, true)
     }
 
     Timer {
@@ -428,4 +467,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Alt+S"; onActivated: window.sidebarVisible = !window.sidebarVisible }
     Shortcut { sequence: "Ctrl+J"; onActivated: window.bottomPanelVisible = !window.bottomPanelVisible }
     Shortcut { sequence: "Ctrl+Alt+P"; onActivated: window.previewVisible = !window.previewVisible }
+    Shortcut {
+        sequence: "Ctrl+Alt+J"
+        enabled: editorPane.currentEditor !== null
+        onActivated: window.syncToPdf(window.currentPath, editorPane.currentEditor.cursorLine, false)
+    }
 }

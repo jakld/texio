@@ -25,9 +25,16 @@ Rectangle {
         fitToWidth = false
     }
 
-    function scrollToPoint(page, yPt) {
-        if (view)
-            view.scrollToPoint(page, yPt)
+    // Shows a forward-search result; `quiet` only scrolls when needed and does not mark.
+    function showRect(r, quiet) {
+        if (!view)
+            return
+        if (quiet) {
+            view.revealPoint(r.page, r.y)
+        } else {
+            view.scrollToPoint(r.page, r.y)
+            view.mark(r.page, r.x, r.y, r.width, r.height)
+        }
     }
 
     color: Theme.canvasBackground

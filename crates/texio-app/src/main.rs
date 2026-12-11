@@ -1,6 +1,7 @@
 mod build_ops;
 mod controller;
 mod highlight_bridge;
+mod sync_ops;
 mod workspace;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};

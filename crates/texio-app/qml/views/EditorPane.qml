@@ -19,6 +19,7 @@ Rectangle {
     signal openFolderRequested()
     signal newFileRequested()
     signal edited(int docId)
+    signal syncRequested(int docId, int line)
 
     function updateCurrentEditor() {
         currentEditor = editors[workspace.currentId] ?? null
@@ -214,6 +215,7 @@ Rectangle {
                     workspace: root.workspace
                     fontSize: root.fontSize
                     onEdited: root.edited(docId)
+                    onSyncRequested: line => root.syncRequested(docId, line)
                     Component.onCompleted: {
                         root.editors[docId] = view
                         if (docId === root.workspace.currentId)
