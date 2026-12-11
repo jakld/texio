@@ -85,13 +85,24 @@ fn modified_since(path: &Path, since: SystemTime) -> bool {
 
 /// Runs the build. Polls `cancel` and kills the process when it becomes true.
 pub fn run(req: &BuildRequest, cancel: &AtomicBool) -> BuildOutcome {
+    let (program, args) = req.command_line();
+    run_program(req, &program, &args, cancel)
+}
+
+/// Runs `program args` with the request's directories and environment, and collects the
+/// results the same way as [`run`].
+pub fn run_program(
+    req: &BuildRequest,
+    program: &str,
+    args: &[String],
+    cancel: &AtomicBool,
+) -> BuildOutcome {
     let started = Instant::now();
     let started_wall = SystemTime::now();
-    let (program, args) = req.command_line();
     let _ = std::fs::create_dir_all(&req.out_dir);
 
-    let mut cmd = Command::new(&program);
-    cmd.args(&args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .current_dir(&req.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

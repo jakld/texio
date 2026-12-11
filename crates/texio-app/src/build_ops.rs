@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use serde::Serialize;
+use texio_build::live::{LiveSpec, run_live};
 use texio_build::log::{Severity, counts};
 use texio_build::runner::{self, BuildOutcome, BuildRequest};
 use texio_build::{BuildMode, Engine};
@@ -16,16 +17,28 @@ use texio_core::paths;
 
 use crate::workspace::qobject;
 
+pub enum JobKind {
+    Full(BuildRequest),
+    Live(LiveSpec),
+}
+
 /// A build to run.
-#[derive(Clone)]
 pub struct Job {
-    pub req: BuildRequest,
-    pub live: bool,
-    /// Root file of the project the job belongs to (for display paths).
+    pub kind: JobKind,
+    /// The project the job belongs to (for display paths and the cache).
     pub project_dir: PathBuf,
-    /// Called on the worker thread after the build (live builds re-run once when the aux
-    /// file changed, see live.rs).
-    pub post: Option<fn(&Job, BuildOutcome, &AtomicBool) -> BuildOutcome>,
+}
+
+impl Job {
+    fn live(&self) -> bool {
+        matches!(self.kind, JobKind::Live(_))
+    }
+}
+
+/// What a finished job produced.
+pub struct JobResult {
+    out: BuildOutcome,
+    pages: Option<u32>,
 }
 
 struct Running {
@@ -38,6 +51,8 @@ pub struct BuildState {
     running: Option<Running>,
     pending: Option<Job>,
     view_serial: i32,
+    /// Pages of the last PDF shown from a live build without errors.
+    last_good_pages: u32,
 }
 
 #[derive(Serialize)]
@@ -83,7 +98,7 @@ impl qobject::Workspace {
         let dir = main.parent().map(Path::to_path_buf).unwrap_or_default();
         let project_dir = self.project_dir().unwrap_or_else(|| dir.clone());
         let job = Job {
-            req: BuildRequest {
+            kind: JobKind::Full(BuildRequest {
                 engine,
                 mode: BuildMode::Full,
                 main,
@@ -92,10 +107,38 @@ impl qobject::Workspace {
                 jobname: None,
                 extra_args: vec![],
                 env: vec![],
-            },
-            live: false,
+            }),
             project_dir,
-            post: None,
+        };
+        self.as_mut().start_job(job);
+    }
+
+    /// Rebuilds the preview from the current buffers (debounced by the caller).
+    pub fn live_update(mut self: Pin<&mut Self>, engine: &QString) {
+        let Some(main) = self.rust().effective_root() else {
+            return;
+        };
+        let engine = Engine::from_name(&engine.to_string()).unwrap_or(Engine::Pdflatex);
+        let project_dir = self
+            .project_dir()
+            .or_else(|| main.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        let buffers = self
+            .rust()
+            .docs
+            .iter()
+            .filter(|d| d.doc.is_dirty())
+            .filter_map(|d| Some((d.doc.path()?.to_path_buf(), d.doc.text().to_string())))
+            .collect();
+        let job = Job {
+            kind: JobKind::Live(LiveSpec {
+                engine,
+                main,
+                cache_dir: project_cache_dir(&project_dir),
+                buffers,
+                use_format: true,
+            }),
+            project_dir,
         };
         self.as_mut().start_job(job);
     }
@@ -111,72 +154,90 @@ impl qobject::Workspace {
     /// Starts `job`, or queues it behind the running one. A full build always preempts a
     /// running live build; a newer job replaces any queued one.
     pub(crate) fn start_job(mut self: Pin<&mut Self>, job: Job) {
-        {
-            let mut rust = self.as_mut().rust_mut();
-            if let Some(running) = &rust.build.running {
-                if running.live && !job.live {
+        if self.rust().build.running.is_some() {
+            let full = !job.live();
+            {
+                let mut rust = self.as_mut().rust_mut();
+                if let Some(running) = &rust.build.running
+                    && running.live
+                    && full
+                {
                     running.cancel.store(true, Ordering::Relaxed);
                 }
-                rust.build.pending = Some(job);
-                return;
+                // A queued full build is never replaced by a live one.
+                if full || rust.build.pending.as_ref().is_none_or(Job::live) {
+                    rust.build.pending = Some(job);
+                }
             }
+            if full {
+                self.as_mut().set_building(true);
+                self.as_mut().set_build_state(qs("running"));
+                self.as_mut().set_build_summary(qs("Building…"));
+            }
+            return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut rust = self.as_mut().rust_mut();
             rust.build.running = Some(Running {
                 cancel: cancel.clone(),
-                live: job.live,
+                live: job.live(),
             });
         }
-        self.as_mut().set_building(true);
-        self.as_mut().set_build_state(qs("running"));
-        let label = if job.live {
-            "Updating preview…"
+        if job.live() {
+            self.as_mut().set_previewing(true);
         } else {
-            "Building…"
-        };
-        self.as_mut().set_build_summary(qs(label));
+            self.as_mut().set_building(true);
+            self.as_mut().set_build_state(qs("running"));
+            self.as_mut().set_build_summary(qs("Building…"));
+        }
 
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let mut out = runner::run(&job.req, &cancel);
-            if let Some(post) = job.post
-                && !out.cancelled
-            {
-                out = post(&job, out, &cancel);
-            }
-            let _ = qt.queue(move |obj| obj.finish_job(job, out));
+            let result = match &job.kind {
+                JobKind::Full(req) => JobResult {
+                    out: runner::run(req, &cancel),
+                    pages: None,
+                },
+                JobKind::Live(spec) => {
+                    let live = run_live(spec, &cancel);
+                    JobResult {
+                        out: live.build,
+                        pages: live.pages,
+                    }
+                }
+            };
+            let _ = qt.queue(move |obj| obj.finish_job(job, result));
         });
     }
 
-    fn finish_job(mut self: Pin<&mut Self>, job: Job, out: BuildOutcome) {
+    fn finish_job(mut self: Pin<&mut Self>, job: Job, result: JobResult) {
+        let out = result.out;
         let pending = {
             let mut rust = self.as_mut().rust_mut();
             rust.build.running = None;
             rust.build.pending.take()
         };
 
+        if job.live() {
+            self.as_mut().set_previewing(false);
+        } else {
+            self.as_mut().set_building(false);
+        }
         if out.cancelled {
-            if let Some(next) = pending {
-                self.start_job(next);
-            } else {
-                self.as_mut().set_building(false);
+            if !job.live() {
                 self.as_mut().set_build_state(qs("idle"));
                 self.as_mut().set_build_summary(qs("Build cancelled"));
             }
-            return;
+        } else {
+            self.as_mut().apply_outcome(&job, &out, result.pages);
         }
-
-        self.as_mut().apply_outcome(&job, &out);
-
-        match pending {
-            Some(next) => self.start_job(next),
-            None => self.as_mut().set_building(false),
+        if let Some(next) = pending {
+            self.start_job(next);
         }
     }
 
-    fn apply_outcome(mut self: Pin<&mut Self>, job: &Job, out: &BuildOutcome) {
+    fn apply_outcome(mut self: Pin<&mut Self>, job: &Job, out: &BuildOutcome, pages: Option<u32>) {
         if let Some(err) = &out.spawn_error {
             self.as_mut().set_build_state(qs("failed"));
             self.as_mut().set_build_summary(qs("Build could not start"));
@@ -221,7 +282,7 @@ impl qobject::Workspace {
         };
         let mut summary = match state {
             "failed" => format!("Build failed after {}", seconds(ms)),
-            _ if job.live => format!("Preview updated in {}", seconds(ms)),
+            _ if job.live() => format!("Preview updated in {}", seconds(ms)),
             _ => format!("Built in {}", seconds(ms)),
         };
         if errors > 0 {
@@ -244,13 +305,28 @@ impl qobject::Workspace {
         self.as_mut().set_error_count(errors as i32);
         self.as_mut().set_warning_count(warnings as i32);
         self.as_mut().set_build_millis(ms as i32);
+        self.as_mut().set_live_build(job.live());
         self.as_mut().set_build_state(qs(state));
         self.as_mut().set_build_summary(qs(&summary));
 
-        if let Some(pdf) = &out.pdf {
+        // A live build with errors is shown only if it got at least as far as the last good
+        // one, so a half-typed command never blanks the preview.
+        let show = if job.live() {
+            let last = self.rust().build.last_good_pages;
+            let pages = pages.unwrap_or(0);
+            let ok = errors == 0 || pages >= last;
+            if errors == 0 && pages > 0 {
+                self.as_mut().rust_mut().build.last_good_pages = pages;
+            }
+            ok && pages > 0
+        } else {
+            self.as_mut().rust_mut().build.last_good_pages = 0;
+            true
+        };
+        if show && let Some(pdf) = &out.pdf {
             self.as_mut().show_pdf(pdf, &job.project_dir);
         }
-        if let Some(synctex) = &out.synctex {
+        if show && let Some(synctex) = &out.synctex {
             self.as_mut().rust_mut().synctex_file = Some(synctex.clone());
         }
     }

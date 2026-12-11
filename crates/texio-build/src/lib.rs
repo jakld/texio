@@ -2,6 +2,7 @@
 //!
 
 pub mod engine;
+pub mod live;
 pub mod log;
 pub mod preamble;
 pub mod runner;

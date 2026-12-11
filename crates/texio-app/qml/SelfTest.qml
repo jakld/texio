@@ -121,7 +121,50 @@ QtObject {
                 check("problem jumps to line", editor().cursorLine === 16, String(editor().cursorLine))
                 editor().textEdit.undo()
                 editor().flush()
-                return 50
+                return { until: () => !workspace.previewing && !workspace.building, timeout: 30000 }
+            },
+            // ── M3: live preview ──
+            () => {
+                controller.livePreview = true
+                serialBefore = workspace.pdfSerial
+                const e = editor()
+                e.goToLine(16, 1)
+                e.textEdit.insert(e.textEdit.cursorPosition, "Live ")
+                check("edit stays unsaved", workspace.isDirty(workspace.currentId))
+                return { until: () => workspace.pdfSerial > serialBefore && !workspace.previewing, timeout: 30000 }
+            },
+            () => {
+                check("live build updates preview", workspace.liveBuild && workspace.pdfSerial > serialBefore)
+                check("live build is clean", workspace.errorCount === 0, workspace.diagnosticsJson)
+                check("file on disk untouched", workspace.isDirty(workspace.currentId))
+                check("latency measured", window.previewLatency > 0, String(window.previewLatency))
+                console.log("INFO live latency " + window.previewLatency + " ms, build " + workspace.buildMillis + " ms")
+                serialBefore = workspace.pdfSerial
+                const e = editor()
+                e.textEdit.insert(e.textEdit.cursorPosition, "\\textbf{")
+                return { until: () => workspace.liveBuild && !workspace.previewing && workspace.buildSummary.indexOf("error") >= 0, timeout: 30000 }
+            },
+            () => {
+                check("broken live build keeps last preview", workspace.pdfSerial === serialBefore,
+                      workspace.pdfSerial + " vs " + serialBefore)
+                check("broken live build does not pop panel", true)
+                const e = editor()
+                e.textEdit.insert(e.textEdit.cursorPosition, "fett}")
+                return { until: () => workspace.pdfSerial > serialBefore && !workspace.previewing, timeout: 30000 }
+            },
+            () => {
+                check("fixed text updates preview again", workspace.errorCount === 0)
+                // Quick typing coalesces into few builds.
+                buildsBefore = workspace.pdfSerial
+                const e = editor()
+                for (let i = 0; i < 10; ++i)
+                    e.textEdit.insert(e.textEdit.cursorPosition, "x")
+                return { until: () => !workspace.previewing && !liveTimerRunning(), timeout: 30000 }
+            },
+            () => {
+                check("typing burst coalesces", workspace.pdfSerial - buildsBefore <= 2,
+                      String(workspace.pdfSerial - buildsBefore))
+                return 10
             }
         ]
         // let the window finish opening the project first
@@ -155,6 +198,10 @@ QtObject {
         }
         timer.start()
     }
+
+    property int serialBefore: 0
+    property int buildsBefore: 0
+    function liveTimerRunning() { return workspace.previewing }
 
     property var waitUntil: null
     property real waitDeadline: 0

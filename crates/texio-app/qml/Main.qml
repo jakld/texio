@@ -12,6 +12,9 @@ ApplicationWindow {
     property bool bottomPanelVisible: true
     property bool forceQuit: false
     property string statusText: qsTr("Ready")
+    // Live preview latency: last keystroke → new PDF on screen.
+    property real lastEditTime: 0
+    property int previewLatency: -1
 
     readonly property var engineLabels: ({
         "pdflatex": "pdfLaTeX", "xelatex": "XeLaTeX", "lualatex": "LuaLaTeX", "tectonic": "Tectonic"
@@ -262,7 +265,12 @@ ApplicationWindow {
             onToggleSidebar: window.sidebarVisible = !window.sidebarVisible
             onTogglePreview: window.previewVisible = !window.previewVisible
             onToggleBottomPanel: window.bottomPanelVisible = !window.bottomPanelVisible
-            onLiveToggled: on => { controller.livePreview = on; controller.saveSettings() }
+            onLiveToggled: on => {
+                controller.livePreview = on
+                controller.saveSettings()
+                if (on)
+                    liveTimer.restart()
+            }
             onEngineRequested: window.cycleEngine()
             building: workspace.building
             onBuildRequested: window.build()
@@ -309,13 +317,19 @@ ApplicationWindow {
                         onCloseRequested: id => window.requestCloseTab(id)
                         onOpenFolderRequested: folderDialog.open()
                         onNewFileRequested: workspace.newFile()
-                        onEdited: outlineTimer.restart()
+                        onEdited: {
+                            outlineTimer.restart()
+                            window.lastEditTime = Date.now()
+                            if (controller.livePreview)
+                                liveTimer.restart()
+                        }
                     }
                     PreviewPane {
                         id: previewPane
                         visible: window.previewVisible
                         live: controller.livePreview
-                        busy: workspace.building
+                        busy: workspace.building || workspace.previewing
+                        latency: window.previewLatency
                         source: workspace.pdfUrl
                         SplitView.preferredWidth: Math.round(mainSplit.width * 0.42)
                         SplitView.minimumWidth: 280
@@ -358,12 +372,34 @@ ApplicationWindow {
             if (workspace.buildSummary.length > 0)
                 window.statusText = workspace.buildSummary
         }
+        function onRootPathChanged() {
+            // Show something right away when the project has no PDF yet.
+            if (controller.livePreview && workspace.pdfUrl.length === 0)
+                liveTimer.restart()
+        }
+        function onPdfSerialChanged() {
+            if (workspace.liveBuild && window.lastEditTime > 0) {
+                window.previewLatency = Date.now() - window.lastEditTime
+                window.lastEditTime = 0
+            }
+        }
         function onBuildStateChanged() {
-            // Surface problems after a failed build, like other LaTeX editors do.
-            if (workspace.buildState === "errors" || workspace.buildState === "failed") {
+            // Surface problems after a failed full build, like other LaTeX editors do.
+            if (!workspace.liveBuild && (workspace.buildState === "errors" || workspace.buildState === "failed")) {
                 window.bottomPanelVisible = true
                 bottomPanel.currentIndex = workspace.errorCount > 0 || workspace.buildLog.length === 0 ? 0 : 1
             }
+        }
+    }
+
+    Timer {
+        id: liveTimer
+        interval: Math.max(0, controller.liveDebounceMs)
+        onTriggered: {
+            if (!controller.livePreview)
+                return
+            editorPane.flushAll()
+            workspace.liveUpdate(controller.engine)
         }
     }
 

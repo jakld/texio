@@ -35,7 +35,12 @@ pub mod qobject {
         /// Bumped whenever tab titles or dirty flags change.
         #[qproperty(i32, revision)]
         // ── Build state (see build_ops.rs) ──
+        /// A full build is running.
         #[qproperty(bool, building)]
+        /// A live preview build is running.
+        #[qproperty(bool, previewing)]
+        /// The last finished build was a live build.
+        #[qproperty(bool, live_build, cxx_name = "liveBuild")]
         /// "idle" | "running" | "ok" | "warnings" | "errors" | "failed"
         #[qproperty(QString, build_state, cxx_name = "buildState")]
         #[qproperty(QString, build_summary, cxx_name = "buildSummary")]
@@ -148,6 +153,11 @@ pub mod qobject {
         #[qinvokable]
         fn build(self: Pin<&mut Workspace>, engine: &QString);
 
+        /// Live preview build from the current (unsaved) buffers.
+        #[qinvokable]
+        #[cxx_name = "liveUpdate"]
+        fn live_update(self: Pin<&mut Workspace>, engine: &QString);
+
         #[qinvokable]
         #[cxx_name = "cancelBuild"]
         fn cancel_build(self: Pin<&mut Workspace>);
@@ -184,6 +194,8 @@ pub struct WorkspaceRust {
     current_id: i32,
     revision: i32,
     building: bool,
+    previewing: bool,
+    live_build: bool,
     build_state: QString,
     build_summary: QString,
     pdf_url: QString,
@@ -216,6 +228,8 @@ impl Default for WorkspaceRust {
             current_id: 0,
             revision: 0,
             building: false,
+            previewing: false,
+            live_build: false,
             build_state: QString::from("idle"),
             build_summary: QString::default(),
             pdf_url: QString::default(),

@@ -23,6 +23,8 @@ pub mod qobject {
         #[qproperty(bool, live_preview, cxx_name = "livePreview")]
         #[qproperty(i32, editor_font_size, cxx_name = "editorFontSize")]
         #[qproperty(QString, engine)]
+        /// Typing pause before the live preview rebuilds.
+        #[qproperty(i32, live_debounce_ms, cxx_name = "liveDebounceMs")]
         /// Dev aid: when set (env `TEXIO_SCREENSHOT`), QML saves a window capture there and quits.
         #[qproperty(QString, screenshot_path, cxx_name = "screenshotPath")]
         /// Dev aid: env `TEXIO_SELFTEST=1` runs the scripted UI self-test and exits.
@@ -45,6 +47,7 @@ pub struct AppControllerRust {
     live_preview: bool,
     editor_font_size: i32,
     engine: QString,
+    live_debounce_ms: i32,
     screenshot_path: QString,
     startup_path: QString,
     self_test: bool,
@@ -94,6 +97,7 @@ impl Default for AppControllerRust {
             live_preview: settings.live_preview,
             editor_font_size: settings.editor_font_size as i32,
             engine: QString::from(engine_name(settings.engine)),
+            live_debounce_ms: settings.live_debounce_ms.min(5000) as i32,
             screenshot_path: QString::from(
                 std::env::var("TEXIO_SCREENSHOT")
                     .unwrap_or_default()
@@ -127,16 +131,19 @@ impl qobject::AppController {
             "tectonic" => EngineChoice::Tectonic,
             _ => EngineChoice::Pdflatex,
         };
+        let Some(path) = settings_path() else {
+            return false;
+        };
+        // Start from the file on disk: the workspace stores `last_folder` there too.
+        let on_disk = Settings::load(&path).unwrap_or_else(|_| self.rust().settings.clone());
         let settings = Settings {
             color_scheme: scheme,
             reduce_motion: *self.reduce_motion(),
             live_preview: *self.live_preview(),
             editor_font_size: (*self.editor_font_size()).clamp(8, 48) as u32,
             engine,
-            ..self.rust().settings.clone()
-        };
-        let Some(path) = settings_path() else {
-            return false;
+            live_debounce_ms: (*self.live_debounce_ms()).clamp(0, 5000) as u64,
+            ..on_disk
         };
         match settings.save(&path) {
             Ok(()) => {

@@ -10,6 +10,8 @@ Rectangle {
     property url source
     property bool live: true
     property bool busy: false
+    // Keystroke-to-preview time of the last live update in ms, -1 if unknown.
+    property int latency: -1
     property real zoom: 1.0
     property bool fitToWidth: true
     readonly property bool hasDocument: source.toString().length > 0
@@ -110,9 +112,12 @@ Rectangle {
                             }
                         }
                         UiText {
-                            text: qsTr("Live")
+                            text: root.latency >= 0
+                                ? qsTr("Live · %1 s").arg((root.latency / 1000).toFixed(1))
+                                : qsTr("Live")
                             font.pixelSize: Theme.sizeSubheadline
                             font.weight: Font.DemiBold
+                            font.features: { "tnum": 1 }
                             color: Theme.accent
                         }
                     }
