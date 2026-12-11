@@ -34,6 +34,28 @@ pub fn resolve_root(path: &Path, src: &str) -> Option<PathBuf> {
     has_documentclass(src).then(|| path.to_path_buf())
 }
 
+/// Picks the main file of a project folder: `main.tex` if it is a root document, otherwise the
+/// alphabetically first `.tex` file in the folder that declares a document class.
+pub fn find_main_file(root: &Path) -> Option<PathBuf> {
+    let is_root = |p: &Path| {
+        std::fs::read_to_string(p)
+            .map(|s| has_documentclass(&s))
+            .unwrap_or(false)
+    };
+    let main = root.join("main.tex");
+    if is_root(&main) {
+        return Some(main);
+    }
+    let mut candidates: Vec<PathBuf> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "tex"))
+        .collect();
+    candidates.sort();
+    candidates.into_iter().find(|p| is_root(p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +70,19 @@ mod tests {
         assert_eq!(magic_root("% !TEX program = xelatex"), None);
         assert_eq!(magic_root("% !TEX root ="), None);
         assert_eq!(magic_root("\\section{x}"), None);
+    }
+
+    #[test]
+    fn finds_main_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.tex"), "\\section{x}").unwrap();
+        std::fs::write(dir.path().join("b.tex"), "\\documentclass{article}").unwrap();
+        assert_eq!(find_main_file(dir.path()), Some(dir.path().join("b.tex")));
+        std::fs::write(dir.path().join("main.tex"), "\\documentclass{book}").unwrap();
+        assert_eq!(
+            find_main_file(dir.path()),
+            Some(dir.path().join("main.tex"))
+        );
     }
 
     #[test]

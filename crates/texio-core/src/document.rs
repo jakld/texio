@@ -52,10 +52,27 @@ impl Document {
         self.version += 1;
     }
 
-    /// Replaces the whole content.
-    pub fn set_text(&mut self, text: &str) {
+    /// Replaces the whole content. Returns `false` (and keeps the version) when nothing changed.
+    pub fn set_text(&mut self, text: &str) -> bool {
+        if self.text == text {
+            return false;
+        }
         self.text = Rope::from_str(text);
         self.version += 1;
+        true
+    }
+
+    /// Marks the current version as saved, e.g. after writing a copy elsewhere.
+    pub fn mark_saved(&mut self) {
+        self.saved_version = self.version;
+    }
+
+    /// File name for display; `None` for unsaved buffers.
+    pub fn file_name(&self) -> Option<String> {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
     }
 
     pub fn save(&mut self) -> std::io::Result<()> {
@@ -86,6 +103,8 @@ mod tests {
         assert_eq!(doc.text().to_string(), "Hallo texio");
         assert_eq!(doc.version(), 1);
         assert!(doc.is_dirty());
+        assert!(!doc.set_text("Hallo texio"));
+        assert_eq!(doc.version(), 1);
 
         let path = dir.path().join("a.tex");
         doc.save_as(path.clone()).unwrap();

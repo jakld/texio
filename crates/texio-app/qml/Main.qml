@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import texio
 
@@ -9,6 +10,7 @@ ApplicationWindow {
     property bool sidebarVisible: true
     property bool previewVisible: true
     property bool bottomPanelVisible: true
+    property bool forceQuit: false
     property string statusText: qsTr("Ready")
 
     readonly property var engineLabels: ({
@@ -16,13 +18,15 @@ ApplicationWindow {
     })
     readonly property var engineOrder: ["pdflatex", "xelatex", "lualatex", "tectonic"]
     readonly property string engineLabel: engineLabels[controller.engine] ?? controller.engine
+    readonly property int currentId: workspace.currentId
+    readonly property string currentPath: { workspace.revision; return workspace.tabPath(currentId) }
 
     width: 1360
     height: 860
     minimumWidth: 900
     minimumHeight: 560
     visible: true
-    title: "texio"
+    title: (workspace.rootName.length > 0 ? workspace.rootName + " — " : "") + "texio"
     color: Theme.windowBackground
     font.family: Theme.fontUi
     font.pixelSize: Theme.sizeBody
@@ -39,26 +43,146 @@ ApplicationWindow {
         id: controller
     }
 
+    Workspace {
+        id: workspace
+        onMessage: (text, error) => toast.show(text, error)
+    }
+
     Binding { target: Theme; property: "scheme"; value: controller.colorScheme }
     Binding { target: Theme; property: "reduceMotion"; value: controller.reduceMotion }
 
-    Timer {
-        running: controller.screenshotPath.length > 0
-        interval: 1200
-        onTriggered: {
-            const started = rootLayout.grabToImage(result => {
-                result.saveToFile(controller.screenshotPath)
-                Qt.quit()
-            })
-            if (!started)
-                Qt.quit()
-        }
+    Component.onCompleted: {
+        const start = controller.startupPath
+        if (start.length === 0)
+            workspace.restoreLastFolder()
+        else
+            workspace.openPath(start)
     }
 
+    // ── Actions ────────────────────────────────────────────────────────────────
     function cycleEngine() {
         const i = engineOrder.indexOf(controller.engine)
         controller.engine = engineOrder[(i + 1) % engineOrder.length]
         controller.saveSettings()
+    }
+
+    function saveDoc(id) {
+        if (id <= 0)
+            return false
+        editorPane.flush(id)
+        if (!workspace.hasPath(id)) {
+            saveAsDialog.docId = id
+            saveAsDialog.open()
+            return false
+        }
+        const ok = workspace.save(id)
+        if (ok)
+            statusText = qsTr("Saved %1").arg(workspace.tabTitle(id))
+        return ok
+    }
+
+    function saveDocAs(id) {
+        if (id <= 0)
+            return
+        editorPane.flush(id)
+        saveAsDialog.docId = id
+        saveAsDialog.open()
+    }
+
+    function requestCloseTab(id) {
+        if (id <= 0)
+            return
+        editorPane.flush(id)
+        if (workspace.isDirty(id)) {
+            unsavedDialog.docId = id
+            unsavedDialog.text = qsTr("Do you want to save the changes to “%1”?").arg(workspace.tabTitle(id))
+            unsavedDialog.open()
+        } else {
+            workspace.closeTab(id)
+        }
+    }
+
+    function openPathAt(path, line) {
+        const id = workspace.openFile(path)
+        if (id > 0)
+            editorPane.goTo(id, line)
+    }
+
+    function cycleTab(step) {
+        const ids = Object.keys(editorPane.editors).map(Number).sort((a, b) => editorPane.indexOfDoc(a) - editorPane.indexOfDoc(b))
+        if (ids.length < 2)
+            return
+        const i = ids.indexOf(currentId)
+        workspace.activate(ids[(i + step + ids.length) % ids.length])
+    }
+
+    onClosing: close => {
+        editorPane.flushAll()
+        if (!forceQuit && workspace.hasUnsaved()) {
+            close.accepted = false
+            unsavedDialog.docId = -1
+            unsavedDialog.text = qsTr("Some documents have unsaved changes. Save them before quitting?")
+            unsavedDialog.open()
+        }
+    }
+
+    // ── Dialogs ────────────────────────────────────────────────────────────────
+    FolderDialog {
+        id: folderDialog
+        title: qsTr("Open Folder")
+        currentFolder: workspace.rootUrl
+        onAccepted: workspace.openFolder(selectedFolder.toString())
+    }
+
+    FileDialog {
+        id: openFileDialog
+        title: qsTr("Open File")
+        currentFolder: workspace.rootUrl
+        nameFilters: [qsTr("TeX files (*.tex *.sty *.cls *.bib *.bbx *.cbx *.ltx *.dtx)"), qsTr("All files (*)")]
+        onAccepted: workspace.openFile(selectedFile.toString())
+    }
+
+    FileDialog {
+        id: saveAsDialog
+        property int docId: 0
+        title: qsTr("Save As")
+        fileMode: FileDialog.SaveFile
+        currentFolder: workspace.rootUrl
+        defaultSuffix: "tex"
+        nameFilters: [qsTr("LaTeX (*.tex)"), qsTr("BibTeX (*.bib)"), qsTr("All files (*)")]
+        onAccepted: {
+            if (workspace.saveAs(docId, selectedFile.toString()))
+                window.statusText = qsTr("Saved %1").arg(workspace.tabTitle(docId))
+        }
+    }
+
+    MessageDialog {
+        id: unsavedDialog
+        // docId > 0: closing that tab; -1: quitting
+        property int docId: 0
+        title: qsTr("Unsaved changes")
+        informativeText: qsTr("Your changes will be lost if you don't save them.")
+        buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel
+        onButtonClicked: (button, role) => {
+            if (button === MessageDialog.Save) {
+                if (docId > 0) {
+                    if (window.saveDoc(docId))
+                        workspace.closeTab(docId)
+                } else if (workspace.saveAll() && !workspace.hasUnsaved()) {
+                    window.forceQuit = true
+                    window.close()
+                } else {
+                    toast.show(qsTr("Some documents could not be saved (untitled files need “Save As”)."), true)
+                }
+            } else if (button === MessageDialog.Discard) {
+                if (docId > 0) {
+                    workspace.closeTab(docId)
+                } else {
+                    window.forceQuit = true
+                    window.close()
+                }
+            }
+        }
     }
 
     Component {
@@ -79,6 +203,27 @@ ApplicationWindow {
         }
     }
 
+    // Dev aid: TEXIO_SCREENSHOT=path renders the window, saves it and quits.
+    Timer {
+        running: controller.screenshotPath.length > 0
+        interval: 1500
+        onTriggered: {
+            const started = rootLayout.grabToImage(result => {
+                result.saveToFile(controller.screenshotPath)
+                Qt.quit()
+            })
+            if (!started)
+                Qt.quit()
+        }
+    }
+
+    Loader {
+        active: controller.selfTest
+        source: "SelfTest.qml"
+        onLoaded: item.run()
+    }
+
+    // ── Layout ─────────────────────────────────────────────────────────────────
     ColumnLayout {
         id: rootLayout
         anchors.fill: parent
@@ -86,8 +231,9 @@ ApplicationWindow {
 
         Toolbar {
             Layout.fillWidth: true
-            projectTitle: qsTr("Untitled project")
-            documentTitle: "main.tex"
+            projectTitle: workspace.rootName.length > 0 ? workspace.rootName : "texio"
+            documentTitle: window.currentPath.length > 0 ? workspace.displayPath(window.currentPath)
+                         : (window.currentId > 0 ? workspace.tabTitle(window.currentId) : qsTr("No document"))
             engineLabel: window.engineLabel
             live: controller.livePreview
             sidebarVisible: window.sidebarVisible
@@ -99,6 +245,7 @@ ApplicationWindow {
             onLiveToggled: on => { controller.livePreview = on; controller.saveSettings() }
             onEngineRequested: window.cycleEngine()
             onBuildRequested: window.statusText = qsTr("Building is not implemented yet (milestone M2)")
+            onSearchSubmitted: text => editorPane.openFind(false, text)
         }
 
         SplitView {
@@ -110,9 +257,15 @@ ApplicationWindow {
 
             Sidebar {
                 visible: window.sidebarVisible
-                SplitView.preferredWidth: 240
+                workspace: workspace
+                currentPath: window.currentPath
+                SplitView.preferredWidth: 250
                 SplitView.minimumWidth: 200
-                SplitView.maximumWidth: 360
+                SplitView.maximumWidth: 380
+                onOpenFileRequested: path => workspace.openFile(path)
+                onOutlineActivated: (path, line) => window.openPathAt(path, line)
+                onOpenFolderRequested: folderDialog.open()
+                onNewFileRequested: workspace.newFile()
             }
 
             SplitView {
@@ -127,9 +280,14 @@ ApplicationWindow {
 
                     EditorPane {
                         id: editorPane
+                        workspace: workspace
                         SplitView.fillWidth: true
                         SplitView.minimumWidth: 320
                         fontSize: controller.editorFontSize
+                        onCloseRequested: id => window.requestCloseTab(id)
+                        onOpenFolderRequested: folderDialog.open()
+                        onNewFileRequested: workspace.newFile()
+                        onEdited: outlineTimer.restart()
                     }
                     PreviewPane {
                         visible: window.previewVisible
@@ -157,6 +315,33 @@ ApplicationWindow {
         }
     }
 
+    Toast {
+        id: toast
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.statusBarHeight + Theme.space4
+    }
+
+    Timer {
+        id: outlineTimer
+        interval: 600
+        onTriggered: {
+            editorPane.flushAll()
+            workspace.refreshOutline()
+        }
+    }
+
+    // ── Shortcuts ──────────────────────────────────────────────────────────────
+    Shortcut { sequence: "Ctrl+O"; onActivated: openFileDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: folderDialog.open() }
+    Shortcut { sequence: "Ctrl+N"; onActivated: workspace.newFile() }
+    Shortcut { sequence: "Ctrl+S"; onActivated: window.saveDoc(window.currentId) }
+    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: window.saveDocAs(window.currentId) }
+    Shortcut { sequence: "Ctrl+W"; onActivated: window.requestCloseTab(window.currentId) }
+    Shortcut { sequence: "Ctrl+F"; onActivated: editorPane.openFind(false) }
+    Shortcut { sequence: "Ctrl+H"; onActivated: editorPane.openFind(true) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: window.cycleTab(1) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: window.cycleTab(-1) }
     Shortcut { sequence: "Ctrl+B"; onActivated: window.statusText = qsTr("Building is not implemented yet (milestone M2)") }
     Shortcut { sequence: "Ctrl+Alt+S"; onActivated: window.sidebarVisible = !window.sidebarVisible }
     Shortcut { sequence: "Ctrl+J"; onActivated: window.bottomPanelVisible = !window.bottomPanelVisible }

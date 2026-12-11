@@ -1,0 +1,30 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[ngerman]{babel}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+
+\title{Willkommen bei texio}
+\author{Beispielprojekt}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\section{Einleitung}
+\label{sec:intro}
+texio ist ein moderner \LaTeX-Editor mit Live-Vorschau.
+% Kommentare werden gedimmt dargestellt.
+Siehe Abschnitt~\ref{sec:math} und \cite{knuth1984}.
+
+\input{chapters/math}
+
+\section{Listen}
+\begin{itemize}
+  \item Erstens
+  \item Zweitens
+\end{itemize}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

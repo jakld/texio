@@ -33,6 +33,8 @@ pub struct Settings {
     /// Idle time after the last keystroke before a live build starts.
     pub live_debounce_ms: u64,
     pub engine: EngineChoice,
+    /// Folder that was open when texio was last closed.
+    pub last_folder: Option<std::path::PathBuf>,
 }
 
 impl Default for Settings {
@@ -44,6 +46,7 @@ impl Default for Settings {
             live_preview: true,
             live_debounce_ms: 250,
             engine: EngineChoice::Pdflatex,
+            last_folder: None,
         }
     }
 }

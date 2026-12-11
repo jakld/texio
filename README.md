@@ -12,7 +12,7 @@ texio aims for the feature set people know from Kile and TeXstudio — editor an
 document structure, build log, SyncTeX — with a calm, modern interface and a preview that follows
 you while you type.
 
-> **Status:** early development (milestone M0 — foundation). Nothing usable yet.
+> **Status:** early development. Editing works; building and the live preview are in progress.
 
 ## Goals
 
@@ -66,3 +66,13 @@ If `qmake` is not on your `PATH`, set `QMAKE=/path/to/qmake6`.
 
 texio is free software under the [GNU General Public License v3.0 or later](LICENSE).
 Bundled fonts are licensed under the SIL Open Font License 1.1 (see `assets/fonts/`).
+
+## Development aids
+
+```bash
+texio path/to/project            # open a folder (or a file with its folder)
+TEXIO_SELFTEST=1 texio <copy-of-tests/fixtures/sample-project>   # scripted UI self-test
+TEXIO_SCREENSHOT=out.png TEXIO_COLOR_SCHEME=dark QT_QPA_PLATFORM=offscreen texio <project>
+```
+
+The self-test edits and saves files, so always run it on a copy of the fixture.

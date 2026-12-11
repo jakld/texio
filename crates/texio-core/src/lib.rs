@@ -1,9 +1,13 @@
 //! Qt-free core of texio: documents, LaTeX source helpers, project detection and settings.
 
 pub mod document;
+pub mod highlight;
 pub mod latex;
+pub mod outline;
+pub mod paths;
 pub mod project;
 pub mod settings;
+pub mod tree;
 
 pub use document::Document;
 pub use settings::Settings;

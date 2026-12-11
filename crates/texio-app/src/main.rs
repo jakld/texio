@@ -1,4 +1,6 @@
 mod controller;
+mod highlight_bridge;
+mod workspace;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
 
@@ -15,6 +17,8 @@ fn main() {
     }
     // Lets Wayland compositors pick up the icon from the installed .desktop file.
     QGuiApplication::set_desktop_file_name(&QString::from("io.github.jakld.texio"));
+
+    highlight_bridge::ffi::register_types();
 
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {

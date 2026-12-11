@@ -1,0 +1,598 @@
+//! `Workspace`: the open project folder, its file tree, open documents (tabs) and outline.
+//!
+//! Tabs are addressed by stable ids so QML can keep one editor per tab alive.
+//! Lists for QML (tree, outline) are passed as JSON strings.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+use serde::Serialize;
+use texio_core::outline::{BufferedSources, outline};
+use texio_core::project::{find_main_file, resolve_root};
+use texio_core::tree::list_tree;
+use texio_core::{Document, Settings, paths};
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    unsafe extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, root_path, cxx_name = "rootPath")]
+        #[qproperty(QString, root_url, cxx_name = "rootUrl")]
+        #[qproperty(QString, root_name, cxx_name = "rootName")]
+        #[qproperty(QString, main_file, cxx_name = "mainFile")]
+        #[qproperty(QString, tree_json, cxx_name = "treeJson")]
+        #[qproperty(QString, outline_json, cxx_name = "outlineJson")]
+        #[qproperty(i32, current_id, cxx_name = "currentId")]
+        /// Bumped whenever tab titles or dirty flags change.
+        #[qproperty(i32, revision)]
+        type Workspace = super::WorkspaceRust;
+
+        #[qinvokable]
+        #[cxx_name = "openFolder"]
+        fn open_folder(self: Pin<&mut Workspace>, path: &QString) -> bool;
+
+        /// Opens a folder, or a file together with its folder (command-line argument).
+        #[qinvokable]
+        #[cxx_name = "openPath"]
+        fn open_path(self: Pin<&mut Workspace>, path: &QString) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "restoreLastFolder"]
+        fn restore_last_folder(self: Pin<&mut Workspace>) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "toggleFolder"]
+        fn toggle_folder(self: Pin<&mut Workspace>, path: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "refreshTree"]
+        fn refresh_tree(self: Pin<&mut Workspace>);
+
+        /// Opens (or focuses) a file; returns its tab id, or 0 on failure.
+        #[qinvokable]
+        #[cxx_name = "openFile"]
+        fn open_file(self: Pin<&mut Workspace>, path: &QString) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "newFile"]
+        fn new_file(self: Pin<&mut Workspace>) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "closeTab"]
+        fn close_tab(self: Pin<&mut Workspace>, id: i32);
+
+        #[qinvokable]
+        fn activate(self: Pin<&mut Workspace>, id: i32);
+
+        #[qinvokable]
+        fn text(self: &Workspace, id: i32) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "setText"]
+        fn set_text(self: Pin<&mut Workspace>, id: i32, text: &QString);
+
+        /// Saves a tab; returns false if it has no path yet (QML then asks for one).
+        #[qinvokable]
+        fn save(self: Pin<&mut Workspace>, id: i32) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "saveAs"]
+        fn save_as(self: Pin<&mut Workspace>, id: i32, path: &QString) -> bool;
+
+        /// Saves every dirty tab that has a path; returns false if any could not be saved.
+        #[qinvokable]
+        #[cxx_name = "saveAll"]
+        fn save_all(self: Pin<&mut Workspace>) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "tabTitle"]
+        fn tab_title(self: &Workspace, id: i32) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "tabPath"]
+        fn tab_path(self: &Workspace, id: i32) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "isDirty"]
+        fn is_dirty(self: &Workspace, id: i32) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "hasPath"]
+        fn has_path(self: &Workspace, id: i32) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "hasUnsaved"]
+        fn has_unsaved(self: &Workspace) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "idForPath"]
+        fn id_for_path(self: &Workspace, path: &QString) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "useAsMainFile"]
+        fn use_as_main_file(self: Pin<&mut Workspace>, path: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "refreshOutline"]
+        fn refresh_outline(self: Pin<&mut Workspace>);
+
+        /// Path relative to the project folder, for display.
+        #[qinvokable]
+        #[cxx_name = "displayPath"]
+        fn display_path(self: &Workspace, path: &QString) -> QString;
+
+        #[qsignal]
+        #[cxx_name = "tabOpened"]
+        fn tab_opened(self: Pin<&mut Workspace>, id: i32);
+
+        #[qsignal]
+        #[cxx_name = "tabClosed"]
+        fn tab_closed(self: Pin<&mut Workspace>, id: i32);
+
+        /// A user-facing message (errors, confirmations).
+        #[qsignal]
+        fn message(self: Pin<&mut Workspace>, text: &QString, error: bool);
+    }
+
+    impl cxx_qt::Threading for Workspace {}
+}
+
+pub struct OpenDoc {
+    pub id: i32,
+    pub doc: Document,
+    pub untitled: Option<String>,
+}
+
+pub struct WorkspaceRust {
+    root_path: QString,
+    root_url: QString,
+    root_name: QString,
+    main_file: QString,
+    tree_json: QString,
+    outline_json: QString,
+    current_id: i32,
+    revision: i32,
+
+    pub(crate) root: Option<PathBuf>,
+    expanded: HashSet<PathBuf>,
+    pub(crate) docs: Vec<OpenDoc>,
+    next_id: i32,
+    untitled_count: u32,
+}
+
+impl Default for WorkspaceRust {
+    fn default() -> Self {
+        Self {
+            root_path: QString::default(),
+            root_url: QString::default(),
+            root_name: QString::default(),
+            main_file: QString::default(),
+            tree_json: QString::from("[]"),
+            outline_json: QString::from("[]"),
+            current_id: 0,
+            revision: 0,
+            root: None,
+            expanded: HashSet::new(),
+            docs: Vec::new(),
+            next_id: 1,
+            untitled_count: 0,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TreeItem {
+    path: String,
+    name: String,
+    depth: u32,
+    dir: bool,
+    expanded: bool,
+}
+
+#[derive(Serialize)]
+struct OutlineItem {
+    level: u8,
+    title: String,
+    path: String,
+    line: u32,
+}
+
+pub(crate) fn settings_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("texio").join("settings.toml"))
+}
+
+fn qs(s: &str) -> QString {
+    QString::from(s)
+}
+
+impl WorkspaceRust {
+    pub(crate) fn doc(&self, id: i32) -> Option<&OpenDoc> {
+        self.docs.iter().find(|d| d.id == id)
+    }
+
+    fn doc_mut(&mut self, id: i32) -> Option<&mut OpenDoc> {
+        self.docs.iter_mut().find(|d| d.id == id)
+    }
+
+    /// Open buffers keyed by path (for outline, builds and completion).
+    pub(crate) fn buffers(&self) -> HashMap<PathBuf, String> {
+        self.docs
+            .iter()
+            .filter_map(|d| Some((d.doc.path()?.to_path_buf(), d.doc.text().to_string())))
+            .collect()
+    }
+
+    /// The file to compile: the current tab's root (magic comment / own \documentclass),
+    /// else the project's main file.
+    pub(crate) fn effective_root(&self) -> Option<PathBuf> {
+        if let Some(d) = self.doc(self.current_id)
+            && let Some(path) = d.doc.path()
+            && let Some(root) = resolve_root(path, &d.doc.text().to_string())
+        {
+            return Some(root);
+        }
+        let main = self.main_file.to_string();
+        (!main.is_empty()).then(|| PathBuf::from(main))
+    }
+}
+
+impl qobject::Workspace {
+    fn notify(self: Pin<&mut Self>, text: &str, error: bool) {
+        self.message(&qs(text), error);
+    }
+
+    fn bump_revision(mut self: Pin<&mut Self>) {
+        let r = *self.revision() + 1;
+        self.as_mut().set_revision(r);
+    }
+
+    fn remember_folder(&self, root: &Path) {
+        let Some(path) = settings_path() else { return };
+        let mut settings = Settings::load(&path).unwrap_or_default();
+        settings.last_folder = Some(root.to_path_buf());
+        if let Err(e) = settings.save(&path) {
+            eprintln!("texio: {e}");
+        }
+    }
+
+    pub fn open_folder(mut self: Pin<&mut Self>, path: &QString) -> bool {
+        let root = paths::from_qml(&path.to_string());
+        if !root.is_dir() {
+            self.notify(&format!("“{}” is not a folder.", root.display()), true);
+            return false;
+        }
+        let root = root.canonicalize().unwrap_or(root);
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string());
+        let main = find_main_file(&root);
+
+        {
+            let mut rust = self.as_mut().rust_mut();
+            rust.root = Some(root.clone());
+            rust.expanded.clear();
+        }
+        self.as_mut().set_root_path(qs(&root.to_string_lossy()));
+        self.as_mut().set_root_url(qs(&paths::to_url(&root)));
+        self.as_mut().set_root_name(qs(&name));
+        self.as_mut().set_main_file(qs(&main
+            .as_ref()
+            .map(|m| m.to_string_lossy().into_owned())
+            .unwrap_or_default()));
+        self.as_mut().refresh_tree();
+        self.remember_folder(&root);
+
+        if let Some(main) = main {
+            self.as_mut().open_file(&qs(&main.to_string_lossy()));
+        }
+        self.as_mut().refresh_outline();
+        true
+    }
+
+    pub fn open_path(mut self: Pin<&mut Self>, path: &QString) -> bool {
+        let p = paths::from_qml(&path.to_string());
+        if p.is_dir() {
+            return self.open_folder(path);
+        }
+        if let Some(parent) = p.parent().filter(|d| d.is_dir()) {
+            self.as_mut().open_folder(&qs(&parent.to_string_lossy()));
+        }
+        self.open_file(path) > 0
+    }
+
+    pub fn restore_last_folder(self: Pin<&mut Self>) -> bool {
+        let last = settings_path()
+            .and_then(|p| Settings::load(&p).ok())
+            .and_then(|s| s.last_folder);
+        match last {
+            Some(dir) if dir.is_dir() => self.open_folder(&qs(&dir.to_string_lossy())),
+            _ => false,
+        }
+    }
+
+    pub fn toggle_folder(mut self: Pin<&mut Self>, path: &QString) {
+        let p = PathBuf::from(path.to_string());
+        {
+            let mut rust = self.as_mut().rust_mut();
+            if !rust.expanded.remove(&p) {
+                rust.expanded.insert(p);
+            }
+        }
+        self.refresh_tree();
+    }
+
+    pub fn refresh_tree(mut self: Pin<&mut Self>) {
+        let json = match &self.rust().root {
+            Some(root) => {
+                let items: Vec<TreeItem> = list_tree(root, &self.rust().expanded)
+                    .into_iter()
+                    .map(|e| TreeItem {
+                        path: e.path.to_string_lossy().into_owned(),
+                        name: e.name,
+                        depth: e.depth,
+                        dir: e.dir,
+                        expanded: e.expanded,
+                    })
+                    .collect();
+                serde_json::to_string(&items).unwrap_or_else(|_| "[]".into())
+            }
+            None => "[]".into(),
+        };
+        self.as_mut().set_tree_json(qs(&json));
+    }
+
+    pub fn open_file(mut self: Pin<&mut Self>, path: &QString) -> i32 {
+        let p = paths::from_qml(&path.to_string());
+        let p = p.canonicalize().unwrap_or(p);
+        if let Some(id) = self
+            .rust()
+            .docs
+            .iter()
+            .find(|d| d.doc.path() == Some(&p))
+            .map(|d| d.id)
+        {
+            self.activate(id);
+            return id;
+        }
+        match Document::open(&p) {
+            Ok(doc) => {
+                let id = self.as_mut().add_doc(doc, None);
+                self.as_mut().refresh_outline();
+                id
+            }
+            Err(e) => {
+                let what = if e.kind() == std::io::ErrorKind::InvalidData {
+                    "it is not a text file".to_string()
+                } else {
+                    e.to_string()
+                };
+                self.notify(&format!("Could not open {}: {what}", p.display()), true);
+                0
+            }
+        }
+    }
+
+    fn add_doc(mut self: Pin<&mut Self>, doc: Document, untitled: Option<String>) -> i32 {
+        let id = {
+            let mut rust = self.as_mut().rust_mut();
+            let id = rust.next_id;
+            rust.next_id += 1;
+            rust.docs.push(OpenDoc { id, doc, untitled });
+            id
+        };
+        self.as_mut().tab_opened(id);
+        self.as_mut().set_current_id(id);
+        self.bump_revision();
+        id
+    }
+
+    pub fn new_file(mut self: Pin<&mut Self>) -> i32 {
+        let name = {
+            let mut rust = self.as_mut().rust_mut();
+            rust.untitled_count += 1;
+            format!("untitled-{}.tex", rust.untitled_count)
+        };
+        self.add_doc(Document::new(None, ""), Some(name))
+    }
+
+    pub fn close_tab(mut self: Pin<&mut Self>, id: i32) {
+        let next = {
+            let mut rust = self.as_mut().rust_mut();
+            let Some(idx) = rust.docs.iter().position(|d| d.id == id) else {
+                return;
+            };
+            rust.docs.remove(idx);
+            let n = rust.docs.len();
+            if n > 0 {
+                rust.docs[idx.min(n - 1)].id
+            } else {
+                0
+            }
+        };
+        self.as_mut().tab_closed(id);
+        if *self.current_id() == id {
+            self.as_mut().set_current_id(next);
+        }
+        self.bump_revision();
+    }
+
+    pub fn activate(self: Pin<&mut Self>, id: i32) {
+        if self.rust().doc(id).is_some() {
+            self.set_current_id(id);
+        }
+    }
+
+    pub fn text(&self, id: i32) -> QString {
+        self.rust()
+            .doc(id)
+            .map(|d| qs(&d.doc.text().to_string()))
+            .unwrap_or_default()
+    }
+
+    pub fn set_text(mut self: Pin<&mut Self>, id: i32, text: &QString) {
+        let text = text.to_string();
+        let dirty_changed = {
+            let mut rust = self.as_mut().rust_mut();
+            let Some(d) = rust.doc_mut(id) else { return };
+            let was_dirty = d.doc.is_dirty();
+            d.doc.set_text(&text);
+            was_dirty != d.doc.is_dirty()
+        };
+        if dirty_changed {
+            self.bump_revision();
+        }
+    }
+
+    pub fn save(mut self: Pin<&mut Self>, id: i32) -> bool {
+        let result = {
+            let mut rust = self.as_mut().rust_mut();
+            let Some(d) = rust.doc_mut(id) else {
+                return false;
+            };
+            if d.doc.path().is_none() {
+                return false;
+            }
+            d.doc
+                .save()
+                .map_err(|e| format!("Could not save {}: {e}", d.doc.path().unwrap().display()))
+        };
+        match result {
+            Ok(()) => {
+                self.as_mut().bump_revision();
+                self.as_mut().refresh_outline();
+                true
+            }
+            Err(msg) => {
+                self.notify(&msg, true);
+                false
+            }
+        }
+    }
+
+    pub fn save_as(mut self: Pin<&mut Self>, id: i32, path: &QString) -> bool {
+        let p = paths::from_qml(&path.to_string());
+        let result = {
+            let mut rust = self.as_mut().rust_mut();
+            let Some(d) = rust.doc_mut(id) else {
+                return false;
+            };
+            d.untitled = None;
+            d.doc.save_as(p.clone())
+        };
+        match result {
+            Ok(()) => {
+                self.as_mut().bump_revision();
+                self.as_mut().refresh_tree();
+                self.as_mut().refresh_outline();
+                true
+            }
+            Err(e) => {
+                self.notify(&format!("Could not save {}: {e}", p.display()), true);
+                false
+            }
+        }
+    }
+
+    pub fn save_all(mut self: Pin<&mut Self>) -> bool {
+        let ids: Vec<i32> = self
+            .rust()
+            .docs
+            .iter()
+            .filter(|d| d.doc.is_dirty())
+            .map(|d| d.id)
+            .collect();
+        let mut ok = true;
+        for id in ids {
+            ok &= self.as_mut().save(id);
+        }
+        ok
+    }
+
+    pub fn tab_title(&self, id: i32) -> QString {
+        self.rust()
+            .doc(id)
+            .map(|d| {
+                qs(&d
+                    .untitled
+                    .clone()
+                    .or_else(|| d.doc.file_name())
+                    .unwrap_or_default())
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn tab_path(&self, id: i32) -> QString {
+        self.rust()
+            .doc(id)
+            .and_then(|d| d.doc.path())
+            .map(|p| qs(&p.to_string_lossy()))
+            .unwrap_or_default()
+    }
+
+    pub fn is_dirty(&self, id: i32) -> bool {
+        self.rust().doc(id).is_some_and(|d| d.doc.is_dirty())
+    }
+
+    pub fn has_path(&self, id: i32) -> bool {
+        self.rust().doc(id).is_some_and(|d| d.doc.path().is_some())
+    }
+
+    pub fn has_unsaved(&self) -> bool {
+        self.rust().docs.iter().any(|d| d.doc.is_dirty())
+    }
+
+    pub fn id_for_path(&self, path: &QString) -> i32 {
+        let p = PathBuf::from(path.to_string());
+        self.rust()
+            .docs
+            .iter()
+            .find(|d| d.doc.path() == Some(&p))
+            .map_or(0, |d| d.id)
+    }
+
+    pub fn use_as_main_file(mut self: Pin<&mut Self>, path: &QString) {
+        let p = paths::from_qml(&path.to_string());
+        self.as_mut().set_main_file(qs(&p.to_string_lossy()));
+        self.refresh_outline();
+    }
+
+    pub fn refresh_outline(mut self: Pin<&mut Self>) {
+        let json = match self.rust().effective_root() {
+            Some(root) => {
+                let buffers = self.rust().buffers();
+                let items: Vec<OutlineItem> =
+                    outline(&root, &BufferedSources { buffers: &buffers })
+                        .into_iter()
+                        .map(|e| OutlineItem {
+                            level: e.level,
+                            title: e.title,
+                            path: e.file.to_string_lossy().into_owned(),
+                            line: e.line,
+                        })
+                        .collect();
+                serde_json::to_string(&items).unwrap_or_else(|_| "[]".into())
+            }
+            None => "[]".into(),
+        };
+        self.as_mut().set_outline_json(qs(&json));
+    }
+
+    pub fn display_path(&self, path: &QString) -> QString {
+        let p = PathBuf::from(path.to_string());
+        let shown = match &self.rust().root {
+            Some(root) => p.strip_prefix(root).unwrap_or(&p).to_path_buf(),
+            None => p,
+        };
+        qs(&shown.to_string_lossy())
+    }
+}

@@ -665,6 +665,8 @@ dependencies = [
  "cxx-qt-lib",
  "dirs",
  "qt-build-utils",
+ "serde",
+ "serde_json",
  "texio-build",
  "texio-core",
 ]

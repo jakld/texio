@@ -6,9 +6,11 @@ import texio
 T.TextField {
     id: control
 
+    property bool showIcon: true
+
     implicitHeight: Theme.controlRegular
     implicitWidth: 200
-    leftPadding: Theme.space2 + 16 + Theme.space2
+    leftPadding: showIcon ? Theme.space2 + 16 + Theme.space2 : Theme.space2 + 2
     rightPadding: Theme.space2
     verticalAlignment: TextInput.AlignVCenter
     font.family: Theme.fontUi
@@ -36,6 +38,7 @@ T.TextField {
         border.color: control.activeFocus ? Theme.accent : Theme.controlBorder
 
         Icon {
+            visible: control.showIcon
             x: Theme.space2
             anchors.verticalCenter: parent.verticalCenter
             glyph: "search"

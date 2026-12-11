@@ -25,6 +25,10 @@ pub mod qobject {
         #[qproperty(QString, engine)]
         /// Dev aid: when set (env `TEXIO_SCREENSHOT`), QML saves a window capture there and quits.
         #[qproperty(QString, screenshot_path, cxx_name = "screenshotPath")]
+        /// Dev aid: env `TEXIO_SELFTEST=1` runs the scripted UI self-test and exits.
+        #[qproperty(bool, self_test, cxx_name = "selfTest")]
+        /// Folder or file given on the command line (`texio <path>`), absolute.
+        #[qproperty(QString, startup_path, cxx_name = "startupPath")]
         type AppController = super::AppControllerRust;
 
         /// Writes the current settings to the user's config file.
@@ -42,6 +46,8 @@ pub struct AppControllerRust {
     editor_font_size: i32,
     engine: QString,
     screenshot_path: QString,
+    startup_path: QString,
+    self_test: bool,
     settings: Settings,
 }
 
@@ -93,6 +99,16 @@ impl Default for AppControllerRust {
                     .unwrap_or_default()
                     .as_str(),
             ),
+            startup_path: QString::from(
+                std::env::args_os()
+                    .nth(1)
+                    .map(PathBuf::from)
+                    .map(|p| std::path::absolute(&p).unwrap_or(p))
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+                    .as_str(),
+            ),
+            self_test: std::env::var_os("TEXIO_SELFTEST").is_some(),
             settings,
         }
     }

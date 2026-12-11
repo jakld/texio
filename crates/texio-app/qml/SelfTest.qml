@@ -1,0 +1,114 @@
+import QtQuick
+import texio
+
+// Scripted UI self-test (TEXIO_SELFTEST=1). Drives the real window like a user would and
+// prints PASS/FAIL lines; exits with code 0 when every check passed.
+// Run it on a *copy* of tests/fixtures/sample-project — it edits and saves files.
+QtObject {
+    id: test
+
+    property int failures: 0
+    property var steps: []
+    property int index: 0
+
+    function check(name, ok, detail) {
+        console.log((ok ? "PASS " : "FAIL ") + name + (ok || !detail ? "" : " — " + detail))
+        if (!ok)
+            failures++
+    }
+
+    function editor() {
+        return editorPane.currentEditor
+    }
+
+    // Each step runs after the previous one; a step may return a delay in ms.
+    function run() {
+        steps = [
+            () => {
+                check("project opened", workspace.rootPath.length > 0, workspace.rootPath)
+                check("main file detected", workspace.mainFile.endsWith("main.tex"), workspace.mainFile)
+                check("main.tex open in a tab", workspace.tabTitle(workspace.currentId) === "main.tex")
+                check("file tree lists files", JSON.parse(workspace.treeJson).length >= 3)
+                const outline = JSON.parse(workspace.outlineJson).map(e => e.title)
+                check("outline follows \\input", outline.indexOf("Mathematik") >= 0 && outline.indexOf("Listen") >= 0,
+                      JSON.stringify(outline))
+                return 300
+            },
+            () => {
+                const e = editor()
+                check("editor exists for current tab", e !== null)
+                e.goToLine(14, 1)
+                check("goToLine moves cursor", e.cursorLine === 14, "line " + e.cursorLine)
+                e.textEdit.insert(e.textEdit.cursorPosition, "Neu ")
+                e.flush()
+                check("editing marks tab dirty", workspace.isDirty(workspace.currentId))
+                return 50
+            },
+            () => {
+                const e = editor()
+                check("find selects match", e.findNext("Listen", false, false) && e.textEdit.selectedText === "Listen")
+                check("count matches", e.countMatches("section", false) === 2, String(e.countMatches("section", false)))
+                e.goToLine(16, 1)
+                e.toggleComment()
+                const lineText = e.textEdit.getText(e.lineStart(e.textEdit.cursorPosition), e.lineEnd(e.textEdit.cursorPosition))
+                check("toggle comment adds %", lineText.startsWith("% texio"), lineText)
+                e.toggleComment()
+                const back = e.textEdit.getText(e.lineStart(e.textEdit.cursorPosition), e.lineEnd(e.textEdit.cursorPosition))
+                check("toggle comment removes %", back.startsWith("texio"), back)
+                return 50
+            },
+            () => {
+                const e = editor()
+                const end = e.lineEnd(e.positionOfLine(21))
+                e.textEdit.cursorPosition = end
+                e.textEdit.insert(end, "\n\\begin{center}")
+                e.textEdit.cursorPosition = end + "\n\\begin{center}".length
+                e.newline()
+                const expected = "\n\\end{center}"
+                const after = e.textEdit.getText(e.textEdit.cursorPosition, e.textEdit.cursorPosition + expected.length)
+                check("\\begin auto-closes environment", after === expected, JSON.stringify(after))
+                return 50
+            },
+            () => {
+                const id = workspace.currentId
+                check("save clears dirty flag", window.saveDoc(id) && !workspace.isDirty(id))
+                const second = workspace.openFile(workspace.rootPath + "/chapters/math.tex")
+                check("second file opens in new tab", second > 0 && second !== id)
+                check("current tab switched", workspace.currentId === second)
+                return 300
+            },
+            () => {
+                check("editor created for second tab", editor() !== null && editor().docId === workspace.currentId)
+                const again = workspace.openFile(workspace.rootPath + "/chapters/math.tex")
+                check("reopening focuses existing tab", again === workspace.currentId)
+                workspace.closeTab(workspace.currentId)
+                check("closing tab returns to main.tex", workspace.tabTitle(workspace.currentId) === "main.tex")
+                return 100
+            }
+        ]
+        // let the window finish opening the project first
+        timer.interval = 500
+        timer.start()
+    }
+
+    function next() {
+        if (index >= steps.length) {
+            console.log(failures === 0 ? "SELFTEST OK" : "SELFTEST FAILED (" + failures + ")")
+            Qt.exit(failures === 0 ? 0 : 1)
+            return
+        }
+        let delay = 0
+        try {
+            delay = steps[index]() || 0
+        } catch (err) {
+            check("step " + (index + 1) + " threw", false, String(err))
+        }
+        index++
+        timer.interval = Math.max(1, delay)
+        timer.start()
+    }
+
+    property Timer timer: Timer {
+        onTriggered: test.next()
+    }
+}

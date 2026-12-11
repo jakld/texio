@@ -21,6 +21,7 @@ Rectangle {
     signal liveToggled(bool on)
     signal buildRequested()
     signal engineRequested()
+    signal searchSubmitted(string text)
 
     implicitHeight: Theme.toolbarHeight
     color: Theme.windowBackground
@@ -104,8 +105,14 @@ Rectangle {
         }
 
         SearchField {
+            id: search
             Layout.leftMargin: Theme.space2
             Layout.preferredWidth: 200
+            placeholderText: qsTr("Find in document")
+            onAccepted: {
+                root.searchSubmitted(text)
+                text = ""
+            }
         }
     }
 
