@@ -1,0 +1,12 @@
+[package]
+name = "texio-build"
+description = "Engine profiles, preamble caching and build drivers for texio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+texio-core.workspace = true
+blake3.workspace = true

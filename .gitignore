@@ -1,0 +1,14 @@
+/target
+**/*.rs.bk
+.idea/
+.vscode/
+*.swp
+
+# LaTeX build artefacts in fixtures
+tests/fixtures/**/*.aux
+tests/fixtures/**/*.log
+tests/fixtures/**/*.fls
+tests/fixtures/**/*.fdb_latexmk
+tests/fixtures/**/*.synctex.gz
+tests/fixtures/**/*.pdf
+.qmlls.ini

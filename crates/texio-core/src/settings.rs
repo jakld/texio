@@ -1,0 +1,102 @@
+//! User settings, stored as TOML.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorScheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineChoice {
+    #[default]
+    Pdflatex,
+    Xelatex,
+    Lualatex,
+    Tectonic,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub color_scheme: ColorScheme,
+    pub reduce_motion: bool,
+    pub editor_font_size: u32,
+    pub live_preview: bool,
+    /// Idle time after the last keystroke before a live build starts.
+    pub live_debounce_ms: u64,
+    pub engine: EngineChoice,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            color_scheme: ColorScheme::System,
+            reduce_motion: false,
+            editor_font_size: 13,
+            live_preview: true,
+            live_debounce_ms: 250,
+            engine: EngineChoice::Pdflatex,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("could not read or write settings: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid settings file: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("could not serialize settings: {0}")]
+    Serialize(#[from] toml::ser::Error),
+}
+
+impl Settings {
+    /// Loads settings; a missing file yields the defaults.
+    pub fn load(path: &Path) -> Result<Self, SettingsError> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => Ok(toml::from_str(&s)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, toml::to_string_pretty(self)?)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cfg/settings.toml");
+        assert_eq!(Settings::load(&path).unwrap(), Settings::default());
+
+        let s = Settings {
+            engine: EngineChoice::Tectonic,
+            ..Settings::default()
+        };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), s);
+
+        std::fs::write(&path, "live_debounce_ms = 400\n").unwrap();
+        let partial = Settings::load(&path).unwrap();
+        assert_eq!(partial.live_debounce_ms, 400);
+        assert_eq!(partial.editor_font_size, 13);
+    }
+}

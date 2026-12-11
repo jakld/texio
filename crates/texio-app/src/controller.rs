@@ -1,0 +1,136 @@
+//! `AppController`: application-wide state exposed to QML (settings for now).
+
+use std::path::PathBuf;
+use std::pin::Pin;
+
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+use texio_core::settings::{ColorScheme, EngineChoice, Settings};
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    unsafe extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, app_version, cxx_name = "appVersion")]
+        #[qproperty(QString, color_scheme, cxx_name = "colorScheme")]
+        #[qproperty(bool, reduce_motion, cxx_name = "reduceMotion")]
+        #[qproperty(bool, live_preview, cxx_name = "livePreview")]
+        #[qproperty(i32, editor_font_size, cxx_name = "editorFontSize")]
+        #[qproperty(QString, engine)]
+        /// Dev aid: when set (env `TEXIO_SCREENSHOT`), QML saves a window capture there and quits.
+        #[qproperty(QString, screenshot_path, cxx_name = "screenshotPath")]
+        type AppController = super::AppControllerRust;
+
+        /// Writes the current settings to the user's config file.
+        #[qinvokable]
+        #[cxx_name = "saveSettings"]
+        fn save_settings(self: Pin<&mut AppController>) -> bool;
+    }
+}
+
+pub struct AppControllerRust {
+    app_version: QString,
+    color_scheme: QString,
+    reduce_motion: bool,
+    live_preview: bool,
+    editor_font_size: i32,
+    engine: QString,
+    screenshot_path: QString,
+    settings: Settings,
+}
+
+fn settings_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("texio").join("settings.toml"))
+}
+
+fn scheme_name(s: ColorScheme) -> &'static str {
+    match s {
+        ColorScheme::System => "system",
+        ColorScheme::Light => "light",
+        ColorScheme::Dark => "dark",
+    }
+}
+
+fn engine_name(e: EngineChoice) -> &'static str {
+    match e {
+        EngineChoice::Pdflatex => "pdflatex",
+        EngineChoice::Xelatex => "xelatex",
+        EngineChoice::Lualatex => "lualatex",
+        EngineChoice::Tectonic => "tectonic",
+    }
+}
+
+impl Default for AppControllerRust {
+    fn default() -> Self {
+        let settings = settings_path()
+            .map(|p| {
+                Settings::load(&p).unwrap_or_else(|e| {
+                    eprintln!("texio: {e}; using default settings");
+                    Settings::default()
+                })
+            })
+            .unwrap_or_default();
+        Self {
+            app_version: QString::from(env!("CARGO_PKG_VERSION")),
+            // `TEXIO_COLOR_SCHEME` overrides the stored scheme (handy for screenshots).
+            color_scheme: QString::from(
+                std::env::var("TEXIO_COLOR_SCHEME")
+                    .unwrap_or_else(|_| scheme_name(settings.color_scheme).to_owned())
+                    .as_str(),
+            ),
+            reduce_motion: settings.reduce_motion,
+            live_preview: settings.live_preview,
+            editor_font_size: settings.editor_font_size as i32,
+            engine: QString::from(engine_name(settings.engine)),
+            screenshot_path: QString::from(
+                std::env::var("TEXIO_SCREENSHOT")
+                    .unwrap_or_default()
+                    .as_str(),
+            ),
+            settings,
+        }
+    }
+}
+
+impl qobject::AppController {
+    fn save_settings(mut self: Pin<&mut Self>) -> bool {
+        let scheme = match self.color_scheme().to_string().as_str() {
+            "light" => ColorScheme::Light,
+            "dark" => ColorScheme::Dark,
+            _ => ColorScheme::System,
+        };
+        let engine = match self.engine().to_string().as_str() {
+            "xelatex" => EngineChoice::Xelatex,
+            "lualatex" => EngineChoice::Lualatex,
+            "tectonic" => EngineChoice::Tectonic,
+            _ => EngineChoice::Pdflatex,
+        };
+        let settings = Settings {
+            color_scheme: scheme,
+            reduce_motion: *self.reduce_motion(),
+            live_preview: *self.live_preview(),
+            editor_font_size: (*self.editor_font_size()).clamp(8, 48) as u32,
+            engine,
+            ..self.rust().settings.clone()
+        };
+        let Some(path) = settings_path() else {
+            return false;
+        };
+        match settings.save(&path) {
+            Ok(()) => {
+                self.as_mut().rust_mut().settings = settings;
+                true
+            }
+            Err(e) => {
+                eprintln!("texio: {e}");
+                false
+            }
+        }
+    }
+}

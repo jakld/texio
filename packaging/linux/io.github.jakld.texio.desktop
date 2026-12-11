@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=texio
+GenericName=LaTeX Editor
+Comment=Modern LaTeX editor with live preview
+Exec=texio %F
+Icon=io.github.jakld.texio
+Terminal=false
+Categories=Office;Publishing;TextEditor;Qt;
+MimeType=text/x-tex;text/x-bibtex;
+Keywords=LaTeX;TeX;editor;PDF;
+StartupWMClass=texio

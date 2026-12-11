@@ -1,0 +1,117 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import texio
+
+// Toolbar below the native title bar: navigation on the left, document actions on the right.
+Rectangle {
+    id: root
+
+    property string projectTitle: ""
+    property string documentTitle: ""
+    property string engineLabel: ""
+    property bool live: true
+    property bool sidebarVisible: true
+    property bool previewVisible: true
+    property bool bottomPanelVisible: true
+
+    signal toggleSidebar()
+    signal togglePreview()
+    signal toggleBottomPanel()
+    signal liveToggled(bool on)
+    signal buildRequested()
+    signal engineRequested()
+
+    implicitHeight: Theme.toolbarHeight
+    color: Theme.windowBackground
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: Theme.space3
+        anchors.rightMargin: Theme.space3
+        spacing: Theme.space2
+
+        IconButton {
+            iconName: "sidebar-left"
+            checked: root.sidebarVisible
+            toolTipText: qsTr("Show or hide the sidebar")
+            onClicked: root.toggleSidebar()
+        }
+
+        Column {
+            Layout.leftMargin: Theme.space2
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 0
+            UiText {
+                text: root.projectTitle
+                font.pixelSize: Theme.sizeHeadline
+                font.weight: Font.DemiBold
+            }
+            UiText {
+                text: root.documentTitle
+                font.pixelSize: Theme.sizeSubheadline
+                color: Theme.textSecondary
+            }
+        }
+
+        Item { Layout.fillWidth: true }
+
+        PushButton {
+            text: root.engineLabel
+            showsMenuIndicator: true
+            onClicked: root.engineRequested()
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("TeX engine")
+            ToolTip.delay: 700
+        }
+
+        ToggleSwitch {
+            Layout.leftMargin: Theme.space2
+            text: qsTr("Live")
+            checked: root.live
+            onToggled: root.liveToggled(checked)
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Update the preview while you type")
+            ToolTip.delay: 700
+        }
+
+        PushButton {
+            Layout.leftMargin: Theme.space2
+            prominent: true
+            iconName: "play"
+            text: qsTr("Build")
+            onClicked: root.buildRequested()
+        }
+
+        Hairline {
+            vertical: true
+            Layout.preferredHeight: 20
+            Layout.leftMargin: Theme.space2
+            Layout.rightMargin: Theme.space2
+        }
+
+        IconButton {
+            iconName: "panel-bottom"
+            checked: root.bottomPanelVisible
+            toolTipText: qsTr("Show or hide problems and log")
+            onClicked: root.toggleBottomPanel()
+        }
+        IconButton {
+            iconName: "panel-right"
+            checked: root.previewVisible
+            toolTipText: qsTr("Show or hide the preview")
+            onClicked: root.togglePreview()
+        }
+
+        SearchField {
+            Layout.leftMargin: Theme.space2
+            Layout.preferredWidth: 200
+        }
+    }
+
+    Hairline {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+    }
+}
