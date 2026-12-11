@@ -30,6 +30,13 @@ pub const LATEXMK_RULES: &str = concat!(
     " }",
 );
 
+/// Makes latexmk load the checkpoint hook (`regions::HOOK`) before the document. Only `%S` is
+/// replaced, so options from the project's own latexmkrc (`-shell-escape` …) stay.
+pub const LATEXMK_HOOK: &str = concat!(
+    "foreach ($latex, $pdflatex, $lualatex, $xelatex) { s/%S/%P/g; }",
+    " $pre_tex_code = '\\input{texio-hook.tex}';",
+);
+
 /// A full build runs latexmk (all passes, bibliography); a live build is a single engine pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildMode {

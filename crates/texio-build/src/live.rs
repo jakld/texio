@@ -11,7 +11,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use crate::log::Severity;
-use crate::preamble::plan_dump;
+use crate::preamble::{plan_dump, with_hook};
+use crate::regions::{self, Checkpoint, LoggedRun, ShadowSpec};
 use crate::runner::{self, BuildOutcome, BuildRequest};
 use crate::{BuildMode, Engine};
 
@@ -28,6 +29,17 @@ pub struct LiveSpec {
     pub use_format: bool,
 }
 
+impl LiveSpec {
+    /// A project file's current text: the editor buffer if it is unsaved, else the file.
+    pub fn read(&self, path: &Path) -> Option<String> {
+        self.buffers
+            .iter()
+            .find(|(b, _)| b == path)
+            .map(|(_, t)| t.clone())
+            .or_else(|| std::fs::read_to_string(path).ok())
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LiveOutcome {
     pub build: BuildOutcome,
@@ -38,6 +50,19 @@ pub struct LiveOutcome {
     pub format_used: bool,
     /// Time spent dumping the preamble format (only when it had to be rebuilt).
     pub format_time: Option<Duration>,
+    /// Checkpoints logged by the run (see `regions`).
+    pub logged: LoggedRun,
+}
+
+/// How much of the document a pass sets.
+pub enum Scope<'a> {
+    Whole,
+    /// From a checkpoint (`None`: from `\begin{document}`) to the next one. `seeds` holds the
+    /// `.aux`, `.bbl`, `.gls` … files of the last run over the whole document.
+    Region {
+        start: Option<&'a Checkpoint>,
+        seeds: &'a Path,
+    },
 }
 
 const MAX_MIRROR_DEPTH: usize = 6;
@@ -119,16 +144,20 @@ const SEED_EXTENSIONS: &[&str] = &[
     "thm", "slg", "syg", "brf",
 ];
 
-fn seed_from_full_build(base: &Path, out_dir: &Path, job: &str) {
+///
+/// `always` copies older files over newer ones, too: a region run leaves incomplete files.
+pub(crate) fn copy_seeds(base: &Path, out_dir: &Path, job: &str, always: bool) {
     for ext in SEED_EXTENSIONS {
         let from = base.join(format!("{job}.{ext}"));
         let to = out_dir.join(format!("{job}.{ext}"));
-        if newer(&from, &to) {
+        if always && !from.is_file() {
+            let _ = std::fs::remove_file(&to);
+        } else if always || newer(&from, &to) {
             let _ = std::fs::copy(&from, &to);
         }
     }
     // `\include`d files keep their own .aux next to the chapter
-    fn sub_aux(dir: &Path, out: &Path, depth: usize) {
+    fn sub_aux(dir: &Path, out: &Path, depth: usize, always: bool) {
         if depth > MAX_MIRROR_DEPTH {
             return;
         }
@@ -142,16 +171,17 @@ fn seed_from_full_build(base: &Path, out_dir: &Path, job: &str) {
             }
             let path = e.path();
             if e.file_type().is_ok_and(|t| t.is_dir()) {
-                sub_aux(&path, &out.join(&name), depth + 1);
+                sub_aux(&path, &out.join(&name), depth + 1, always);
             } else if depth > 0
                 && path.extension().is_some_and(|x| x == "aux")
-                && newer(&path, &out.join(&name))
+                && (always || newer(&path, &out.join(&name)))
             {
+                let _ = std::fs::create_dir_all(out);
                 let _ = std::fs::copy(&path, out.join(&name));
             }
         }
     }
-    sub_aux(base, out_dir, 0);
+    sub_aux(base, out_dir, 0, always);
 }
 
 /// A live pass that took longer than this is not repeated just because the `.aux` file
@@ -170,6 +200,7 @@ fn prepare_shadow(
         std::fs::remove_dir_all(shadow)?;
     }
     std::fs::create_dir_all(shadow)?;
+    std::fs::write(shadow.join(regions::HOOK_FILE), regions::HOOK)?;
     let mut input = spec.main.clone();
     for (path, text) in &spec.buffers {
         let Ok(rel) = path.strip_prefix(base) else {
@@ -277,32 +308,62 @@ fn ensure_format(
 /// Runs a live build. Diagnostics that point into the shadow dir are mapped back to the
 /// project files.
 pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
+    run_scope(spec, &Scope::Whole, cancel)
+}
+
+/// Runs a live build of the whole document or of one region.
+pub fn run_scope(spec: &LiveSpec, scope: &Scope, cancel: &AtomicBool) -> LiveOutcome {
+    let region = matches!(scope, Scope::Region { .. });
     let base = spec
         .main
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let shadow = spec.cache_dir.join("shadow");
-    let out_dir = spec.cache_dir.join("live");
+    let shadow = spec
+        .cache_dir
+        .join(if region { "rshadow" } else { "shadow" });
+    let out_dir = spec.cache_dir.join(if region { "region" } else { "live" });
     let fmt_dir = spec.cache_dir.join("fmt");
     let images = spec.cache_dir.join("img");
     let started = Instant::now();
 
-    let read = |p: &Path| -> Option<String> {
-        spec.buffers
-            .iter()
-            .find(|(b, _)| b == p)
-            .map(|(_, t)| t.clone())
-            .or_else(|| std::fs::read_to_string(p).ok())
-    };
+    let read = |p: &Path| spec.read(p);
     let use_format = spec.use_format && spec.engine.supports_preamble_format();
     let main_text = read(&spec.main).unwrap_or_default();
     let plan = use_format
         .then(|| plan_dump(&main_text, &base, &read))
         .flatten();
-    let marked = plan.as_ref().map(|p| p.marked(&main_text));
+    let marked = match &plan {
+        Some(p) => p.marked(&main_text),
+        None => with_hook(&main_text),
+    };
 
-    let input = match prepare_shadow(spec, &base, &shadow, marked.as_deref()) {
+    let prepared = match scope {
+        Scope::Whole => prepare_shadow(spec, &base, &shadow, Some(&marked)),
+        Scope::Region { start, .. } => regions::write_shadow(
+            &ShadowSpec {
+                main: &spec.main,
+                base: &base,
+                main_text: &marked,
+                start: *start,
+                read: &read,
+            },
+            &shadow,
+        )
+        .inspect(|_| {
+            // unsaved files that are not part of the text (packages, data)
+            for (path, text) in &spec.buffers {
+                if let Ok(rel) = path.strip_prefix(&base)
+                    && !shadow.join(rel).exists()
+                {
+                    let target = shadow.join(rel);
+                    let _ = target.parent().map(std::fs::create_dir_all);
+                    let _ = std::fs::write(target, text);
+                }
+            }
+        }),
+    };
+    let input = match prepared {
         Ok(p) => p,
         Err(e) => {
             return LiveOutcome {
@@ -323,7 +384,10 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "texput".into());
     // Reuse the bibliography from the last full build.
-    seed_from_full_build(&base, &out_dir, &job);
+    match scope {
+        Scope::Whole => copy_seeds(&base, &out_dir, &job, false),
+        Scope::Region { seeds, .. } => copy_seeds(seeds, &out_dir, &job, true),
+    }
     crate::proxies::update(&base, &images);
 
     let env = vec![(
@@ -377,7 +441,8 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
         build = runner::run(&req, cancel);
         passes += 1;
         // A format that loads but then breaks the run (rare) is dropped for this preamble.
-        if format_used && !build.exit_ok && build.pdf.is_none() && !build.cancelled {
+        // (A failed region run says nothing about the format.)
+        if format_used && !region && !build.exit_ok && build.pdf.is_none() && !build.cancelled {
             if let Some(f) = &fmt {
                 let _ = std::fs::remove_file(f.with_extension("fmt"));
                 let _ = std::fs::write(f.with_extension("failed"), &build.log);
@@ -390,7 +455,8 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
             .diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error);
-        if build.cancelled
+        if region
+            || build.cancelled
             || errors
             || passes >= 2
             || build.duration > RERUN_LIMIT
@@ -410,6 +476,7 @@ pub fn run_live(spec: &LiveSpec, cancel: &AtomicBool) -> LiveOutcome {
     build.duration = started.elapsed();
     LiveOutcome {
         pages: pages_from_log(&build.log),
+        logged: regions::parse_log(&build.log, &spec.main, &[&shadow]),
         build,
         passes,
         format_used,
@@ -595,7 +662,7 @@ mod tests {
         // the shadow main file carries the end-of-dump marker, the project file does not
         let shadow_main =
             std::fs::read_to_string(dir.path().join("cache/shadow/thesis.tex")).unwrap();
-        assert!(shadow_main.contains("\\fi\\input{glossary.tex}"));
+        assert!(shadow_main.contains("\\input{texio-hook.tex}\\input{glossary.tex}"));
         assert!(shadow_main.contains(crate::preamble::END_OF_DUMP));
         assert!(
             !std::fs::read_to_string(&main)

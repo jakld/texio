@@ -9,6 +9,7 @@ use texio_core::latex::{find_begin_document, strip_comment};
 use texio_core::outline::resolve_include;
 
 use crate::Engine;
+use crate::regions::LOAD_HOOK;
 
 /// Commands that open files while the preamble runs. TeX cannot dump a format with open
 /// files, so the dump has to stop before the first line that runs one of these.
@@ -175,14 +176,22 @@ impl DumpPlan {
         h.finalize().to_hex()[..16].to_string()
     }
 
-    /// `src` with [`END_OF_DUMP`] and [`AFTER_DUMP_FIX`] inserted where the dump ends. They
-    /// go at the start of that line, so line numbers stay the same.
+    /// `src` with [`END_OF_DUMP`], [`AFTER_DUMP_FIX`] and the checkpoint hook inserted where
+    /// the dump ends. They go at the start of that line, so line numbers stay the same.
     pub fn marked(&self, src: &str) -> String {
         format!(
-            "{}{END_OF_DUMP}{AFTER_DUMP_FIX}{}",
+            "{}{END_OF_DUMP}{AFTER_DUMP_FIX}{LOAD_HOOK}{}",
             &src[..self.end],
             &src[self.end..]
         )
+    }
+}
+
+/// `src` with only the checkpoint hook, for runs without a precompiled preamble.
+pub fn with_hook(src: &str) -> String {
+    match find_begin_document(src) {
+        Some(at) => format!("{}{LOAD_HOOK}{}", &src[..at], &src[at..]),
+        None => src.to_string(),
     }
 }
 
@@ -248,7 +257,7 @@ mod tests {
         );
         let marked = plan.marked(src);
         assert!(marked.contains(&format!(
-            "{END_OF_DUMP}{AFTER_DUMP_FIX}\\input{{glossary.tex}}"
+            "{END_OF_DUMP}{AFTER_DUMP_FIX}{LOAD_HOOK}\\input{{glossary.tex}}"
         )));
         assert_eq!(marked.lines().count(), src.lines().count());
 

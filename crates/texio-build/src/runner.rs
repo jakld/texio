@@ -103,7 +103,10 @@ pub fn run_full(req: &BuildRequest, scratch_dir: &Path, cancel: &AtomicBool) -> 
         }
         pre_failure = Some(failed);
     }
-    let mut out = run(req, cancel);
+    let mut out = match with_checkpoints(req, scratch_dir) {
+        Some(req) => run(&req, cancel),
+        None => run(req, cancel),
+    };
     if let Some(failed) = pre_failure {
         let reason = failed
             .spawn_error
@@ -122,6 +125,34 @@ pub fn run_full(req: &BuildRequest, scratch_dir: &Path, cancel: &AtomicBool) -> 
     }
     out.duration = started.elapsed();
     out
+}
+
+/// The request with the checkpoint hook loaded, so the live preview can split the PDF into
+/// regions (see `exact`). The hook only writes to the log; the PDF is the same.
+fn with_checkpoints(req: &BuildRequest, scratch_dir: &Path) -> Option<BuildRequest> {
+    if req.engine == Engine::Tectonic {
+        return None;
+    }
+    std::fs::create_dir_all(scratch_dir).ok()?;
+    std::fs::write(
+        scratch_dir.join(crate::regions::HOOK_FILE),
+        crate::regions::HOOK,
+    )
+    .ok()?;
+    let mut req = req.clone();
+    req.extra_args.extend([
+        "-e".into(),
+        crate::engine::LATEXMK_HOOK.into(),
+        format!("-jobname={}", req.jobname()),
+    ]);
+    // (the trailing separator stands for the default search path)
+    let mut paths = scratch_dir.as_os_str().to_owned();
+    paths.push(if cfg!(windows) { ";" } else { ":" });
+    if let Some(old) = std::env::var_os("TEXINPUTS") {
+        paths.push(old);
+    }
+    req.env.push(("TEXINPUTS".into(), paths));
+    Some(req)
 }
 
 /// Runs `program args` with the request's directories and environment, and collects the
