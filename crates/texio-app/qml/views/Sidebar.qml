@@ -201,11 +201,11 @@ Rectangle {
     ContextMenu {
         id: fileMenu
         property string path: ""
-        MenuItem {
+        Action {
             text: qsTr("Use as Main File")
             onTriggered: root.workspace.useAsMainFile(fileMenu.path)
         }
-        MenuItem {
+        Action {
             text: qsTr("Open")
             onTriggered: root.openFileRequested(fileMenu.path)
         }

@@ -18,6 +18,7 @@ const QML_FILES: &[&str] = &[
     "qml/controls/SidebarItem.qml",
     "qml/controls/EmptyState.qml",
     "qml/controls/Toast.qml",
+    "qml/controls/Stepper.qml",
     "qml/controls/TextToggle.qml",
     "qml/controls/ContextMenu.qml",
     "qml/views/Toolbar.qml",
@@ -27,6 +28,7 @@ const QML_FILES: &[&str] = &[
     "qml/views/FindBar.qml",
     "qml/views/PreviewPane.qml",
     "qml/views/PdfView.qml",
+    "qml/views/SettingsDialog.qml",
     "qml/views/BottomPanel.qml",
     "qml/views/StatusBar.qml",
 ];
@@ -73,7 +75,12 @@ fn main() {
             "src/workspace.rs",
             "src/highlight_bridge.rs",
         ])
-        .cpp_files(["cpp/latex_highlighter.h", "cpp/latex_highlighter.cpp"])
+        .cpp_files([
+            "cpp/latex_highlighter.h",
+            "cpp/latex_highlighter.cpp",
+            "cpp/window_grabber.h",
+            "cpp/window_grabber.cpp",
+        ])
         .qrc_resources(
             QResources::new()
                 .resource(asset_resource(&assets, "icons", &["svg"]))

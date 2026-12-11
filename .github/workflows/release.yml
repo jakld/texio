@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: AppImage
+    # Oldest supported runner, so the AppImage runs on older glibc versions too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libgl-dev libxkbcommon-dev libfuse2
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtpdf qtwaylandcompositor
+          cache: true
+      - name: Build
+        run: cargo build --release -p texio-app
+        env:
+          QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake
+      - name: linuxdeploy
+        run: |
+          mkdir -p build/tools
+          cd build/tools
+          curl -fsSLO https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSLO https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x *.AppImage
+      - name: AppImage
+        run: packaging/linux/build-appimage.sh
+        env:
+          QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake
+      - uses: actions/upload-artifact@v4
+        with:
+          name: texio-linux
+          path: texio-x86_64.AppImage
+
+  windows:
+    name: Windows installer
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtpdf
+          cache: true
+      - name: Build
+        shell: bash
+        run: cargo build --release -p texio-app
+        env:
+          QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake.exe
+      - name: Deploy Qt
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/texio.exe dist/
+          "$QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations --qmldir crates/texio-app/qml dist/texio.exe
+      - name: Installer
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0-dev' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\iscc.exe" "/DAppVersion=$version" packaging\windows\texio.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: texio-windows
+          path: build/texio-*-setup.exe
+
+  publish:
+    name: GitHub release
+    if: github.ref_type == 'tag'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: |
+            artifacts/texio-linux/*.AppImage
+            artifacts/texio-windows/*.exe

@@ -1,0 +1,50 @@
+# Flatpak manifest for texio.
+#
+# Build (from the repository root):
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/linux/cargo-sources.json
+#   flatpak-builder --user --install --force-clean build-flatpak packaging/linux/io.github.jakld.texio.yml
+#
+# QtPdf ships with the QtWebEngine base app. TeX comes from the TeX Live SDK extension
+# (`flatpak install org.freedesktop.Sdk.Extension.texlive`); its binaries are put on PATH.
+app-id: io.github.jakld.texio
+runtime: org.kde.Platform
+runtime-version: '6.8'
+sdk: org.kde.Sdk
+base: io.qt.qtwebengine.BaseApp
+base-version: '6.8'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: texio
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+  - --env=PATH=/app/bin:/usr/bin:/app/texlive/bin:/app/texlive/bin/x86_64-linux:/app/texlive/bin/aarch64-linux
+add-extensions:
+  org.freedesktop.Sdk.Extension.texlive:
+    directory: texlive
+    version: '24.08'
+    no-autodownload: false
+    autodelete: true
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/texio/cargo
+    CARGO_NET_OFFLINE: 'true'
+modules:
+  - name: texio
+    buildsystem: simple
+    build-commands:
+      - QMAKE=$(command -v qmake6 || command -v qmake) cargo build --release --offline -p texio-app
+      - install -Dm755 target/release/texio /app/bin/texio
+      - mkdir -p /app/texlive  # mount point of the TeX Live extension
+      - install -Dm644 packaging/linux/io.github.jakld.texio.desktop -t /app/share/applications
+      - install -Dm644 packaging/linux/io.github.jakld.texio.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 assets/logo/texio-icon-light.svg /app/share/icons/hicolor/scalable/apps/io.github.jakld.texio.svg
+      - for s in 16 32 48 64 128 256 512; do install -Dm644 assets/logo/texio-$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.jakld.texio.png; done
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json

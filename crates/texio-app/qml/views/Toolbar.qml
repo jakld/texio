@@ -23,7 +23,12 @@ Rectangle {
 
     signal buildRequested()
     signal cancelRequested()
-    signal engineRequested()
+    signal engineChosen(string engine)
+    signal settingsRequested()
+
+    // [{ id, label, available }]
+    property var engines: []
+    property string engine: ""
     signal searchSubmitted(string text)
 
     implicitHeight: Theme.toolbarHeight
@@ -61,9 +66,10 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         PushButton {
+            id: engineButton
             text: root.engineLabel
             showsMenuIndicator: true
-            onClicked: root.engineRequested()
+            onClicked: engineMenu.popup(engineButton, 0, engineButton.height + Theme.space1)
             ToolTip.visible: hovered
             ToolTip.text: qsTr("TeX engine")
             ToolTip.delay: 700
@@ -104,6 +110,11 @@ Rectangle {
             onClicked: root.toggleBottomPanel()
         }
         IconButton {
+            iconName: "sliders"
+            toolTipText: qsTr("Settings (Ctrl+,)")
+            onClicked: root.settingsRequested()
+        }
+        IconButton {
             iconName: "panel-right"
             checked: root.previewVisible
             toolTipText: qsTr("Show or hide the preview")
@@ -126,5 +137,22 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+    }
+
+    ContextMenu {
+        id: engineMenu
+    }
+    Instantiator {
+        model: root.engines
+        delegate: Action {
+            required property var modelData
+            text: modelData.available ? modelData.label : qsTr("%1 (not installed)").arg(modelData.label)
+            checkable: true
+            checked: modelData.id === root.engine
+            enabled: modelData.available
+            onTriggered: root.engineChosen(modelData.id)
+        }
+        onObjectAdded: (index, object) => engineMenu.insertAction(index, object)
+        onObjectRemoved: (index, object) => engineMenu.removeAction(object)
     }
 }

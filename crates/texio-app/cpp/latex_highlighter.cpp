@@ -2,6 +2,7 @@
 #include "texio-app/cpp/latex_highlighter.h"
 
 #include "texio-app/src/highlight_bridge.cxx.h"
+#include "texio-app/cpp/window_grabber.h"
 
 #include <QtGui/QColor>
 #include <QtGui/QFont>
@@ -78,6 +79,7 @@ void LatexHighlighter::highlightBlock(const QString& text)
 void registerTexioTypes()
 {
     qmlRegisterType<LatexHighlighter>("texio.native", 1, 0, "LatexHighlighter");
+    qmlRegisterType<WindowGrabber>("texio.native", 1, 0, "WindowGrabber");
 }
 
 } // namespace texio

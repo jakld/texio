@@ -9,7 +9,7 @@ pub fn strip_comment(line: &str) -> &str {
             backslashes += 1;
             continue;
         }
-        if b == b'%' && backslashes % 2 == 0 {
+        if b == b'%' && backslashes.is_multiple_of(2) {
             return &line[..i];
         }
         backslashes = 0;

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jakld.texio</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>texio</name>
+  <summary>Modern LaTeX editor with live preview</summary>
+  <developer id="io.github.jakld">
+    <name>texio contributors</name>
+  </developer>
+  <description>
+    <p>
+      texio is a LaTeX editor in the tradition of Kile and TeXstudio with a calm, modern
+      interface. The preview follows your typing: unsaved changes are compiled in the
+      background and shown within a second, without touching your files.
+    </p>
+    <ul>
+      <li>Live preview with a precompiled preamble and a single engine pass per update</li>
+      <li>pdfLaTeX, XeLaTeX and LuaLaTeX through latexmk, or Tectonic</li>
+      <li>Problems list with jump to source, full build log</li>
+      <li>SyncTeX forward and inverse search</li>
+      <li>Completion for commands, environments, labels and citations</li>
+      <li>Project tree, document outline across included files, find and replace</li>
+      <li>Light and dark appearance</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.jakld.texio.desktop</launchable>
+  <url type="homepage">https://github.com/jakld/texio</url>
+  <url type="bugtracker">https://github.com/jakld/texio/issues</url>
+  <url type="vcs-browser">https://github.com/jakld/texio</url>
+  <categories>
+    <category>Office</category>
+    <category>Publishing</category>
+  </categories>
+  <keywords>
+    <keyword>LaTeX</keyword>
+    <keyword>TeX</keyword>
+    <keyword>PDF</keyword>
+  </keywords>
+  <provides>
+    <binary>texio</binary>
+    <mediatype>text/x-tex</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-11">
+      <description>
+        <p>First preview release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

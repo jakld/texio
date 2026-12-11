@@ -232,9 +232,20 @@ QtObject {
                 const after = e.textEdit.getText(e.textEdit.cursorPosition - 20, e.textEdit.cursorPosition + 20)
                 check("environment accepted with \\end", after.indexOf("\\begin{itemize}\n") >= 0
                       && after.indexOf("\\end{itemize}") >= 0, JSON.stringify(after))
-                // leave a popup open for the final screenshot
-                e.textEdit.insert(e.textEdit.cursorPosition, "\\item \\te")
-                return 100
+                return 10
+            },
+            // ── M5: settings ──
+            () => {
+                settingsDialog.open()
+                check("settings dialog opens", settingsDialog.visible)
+                check("latexmk detected", controller.programAvailable("latexmk"))
+                const before = controller.editorFontSize
+                controller.editorFontSize = before + 1
+                controller.saveSettings()
+                check("font size applies to editor", editor().fontSize === before + 1)
+                controller.editorFontSize = before
+                controller.saveSettings()
+                return 400
             }
         ]
         // let the window finish opening the project first

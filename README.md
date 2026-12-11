@@ -12,32 +12,61 @@ texio aims for the feature set people know from Kile and TeXstudio — editor an
 document structure, build log, SyncTeX — with a calm, modern interface and a preview that follows
 you while you type.
 
-> **Status:** early development. Editing works; building and the live preview are in progress.
+> **Status:** preview (0.1). The core workflow works; expect rough edges.
 
-## Goals
+## Features
 
-- **Live preview** — debounced background compiles with a cached, precompiled preamble; only
-  changed pages are re-rendered, the last good PDF stays visible when a build fails.
-- **Modern, functional design** — shapes, spacing and typography follow the macOS Human Interface
-  Guidelines; surfaces are solid (no translucency, no blur, no glass effects).
-- **Linux and Windows** — native builds for both.
-- **Your TeX** — uses your TeX Live / MiKTeX installation via `latexmk`, with
-  [Tectonic](https://tectonic-typesetting.github.io/) as a bundled fallback.
+- **Live preview** — after a short typing pause (250 ms by default) the document is rebuilt
+  from your *unsaved* buffers in a private cache directory: the preamble is precompiled once
+  (mylatexformat), each update is a single engine pass, and a second pass only runs when
+  labels or the table of contents changed. Typical latency on a small document is
+  0.5–1 s from keystroke to updated PDF. A half-typed command never blanks the preview;
+  the last good PDF stays until the document compiles again.
+- **Builds** — pdfLaTeX, XeLaTeX and LuaLaTeX through `latexmk` (bibliography included), or
+  Tectonic. Errors and warnings appear in a problems list that jumps to the source line.
+- **SyncTeX** — Ctrl+click (or Ctrl+Alt+J) in the editor shows the line in the PDF;
+  Ctrl+click or double-click in the PDF opens the source.
+- **Completion** — commands, environments (`\begin` adds the matching `\end`), labels in
+  `\ref`-like commands and BibTeX keys in `\cite`-like commands, including your own
+  `\newcommand`s.
+- **Editor** — tabs, LaTeX highlighting, line numbers, auto-indent, comment toggle, brace
+  pairing, find and replace, project tree, outline across `\input`/`\include`.
+- **Design** — shapes, spacing and typography follow the macOS Human Interface Guidelines;
+  surfaces are solid (no translucency, no blur, no glass effects). Light and dark appearance.
+- **Linux and Windows** — native builds for both; AppImage, Flatpak and a Windows installer.
+
+### Keyboard shortcuts
+
+| Action | Shortcut |
+|---|---|
+| Build (saves first) / stop | Ctrl+B / Ctrl+Shift+B |
+| Show line in PDF | Ctrl+Alt+J or Ctrl+click |
+| Complete | Ctrl+Space |
+| Find / replace | Ctrl+F / Ctrl+H |
+| Comment line | Ctrl+/ |
+| Open folder / file / new file | Ctrl+Shift+O / Ctrl+O / Ctrl+N |
+| Save / save as / close tab | Ctrl+S / Ctrl+Shift+S / Ctrl+W |
+| Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Sidebar / problems panel / preview | Ctrl+Alt+S / Ctrl+J / Ctrl+Alt+P |
+| Settings | Ctrl+, |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `crates/texio-core` | Document model, project/root-file detection, settings (no Qt) |
-| `crates/texio-build` | Engine profiles, preamble cache, build drivers, log parser (no Qt) |
+| `crates/texio-build` | Build runner, live builds (shadow dir, preamble format), log parser (no Qt) |
+| `crates/texio-synctex` | SyncTeX reader for forward and inverse search (no Qt) |
 | `crates/texio-app` | The Qt Quick application: cxx-qt bridges and QML |
 | `assets/` | Logo, bundled fonts (Inter, JetBrains Mono), icons |
+| `packaging/` | Flatpak manifest, AppImage script, AppStream data, Windows installer |
+| `tests/fixtures/` | Sample project and SyncTeX data used by tests |
 
 ## Building
 
 ### Requirements
 
-- Rust (stable, ≥ 1.85)
+- Rust (stable, ≥ 1.88)
 - Qt ≥ 6.8 with Qt Quick / QML development files
 - A C++17 compiler
 - For compiling documents: TeX Live or MiKTeX (`latexmk`), or Tectonic
@@ -61,6 +90,17 @@ cargo run -p texio-app        # the application
 ```
 
 If `qmake` is not on your `PATH`, set `QMAKE=/path/to/qmake6`.
+
+## Packaging
+
+- **AppImage** — `packaging/linux/build-appimage.sh` (uses linuxdeploy and its Qt plugin).
+- **Flatpak** — `packaging/linux/io.github.jakld.texio.yml`; generate `cargo-sources.json` with
+  flatpak-cargo-generator first. TeX comes from the `org.freedesktop.Sdk.Extension.texlive`
+  extension.
+- **Windows** — `windeployqt` into `dist\`, then `iscc packaging\windows\texio.iss`.
+
+The release workflow (`.github/workflows/release.yml`) builds the AppImage and the Windows
+installer for every `v*` tag and attaches them to a draft release.
 
 ## License
 

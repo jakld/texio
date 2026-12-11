@@ -3,6 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import texio
+import texio.native
 
 ApplicationWindow {
     id: window
@@ -63,12 +64,6 @@ ApplicationWindow {
     }
 
     // ── Actions ────────────────────────────────────────────────────────────────
-    function cycleEngine() {
-        const i = engineOrder.indexOf(controller.engine)
-        controller.engine = engineOrder[(i + 1) % engineOrder.length]
-        controller.saveSettings()
-    }
-
     function saveDoc(id) {
         if (id <= 0)
             return false
@@ -253,13 +248,12 @@ ApplicationWindow {
     // Dev aid: TEXIO_SCREENSHOT=path renders the window, saves it and quits
     // (with TEXIO_SELFTEST: after the self-test, showing its final state).
     function saveScreenshot(exitCode) {
-        const started = rootLayout.grabToImage(result => {
-            result.saveToFile(controller.screenshotPath)
-            Qt.exit(exitCode)
-        })
-        if (!started)
-            Qt.exit(exitCode)
+        if (!grabber.grab(window, controller.screenshotPath))
+            console.warn("texio: could not save screenshot to " + controller.screenshotPath)
+        Qt.exit(exitCode)
     }
+
+    WindowGrabber { id: grabber }
 
     Timer {
         running: controller.screenshotPath.length > 0 && !controller.selfTest
@@ -298,7 +292,19 @@ ApplicationWindow {
                 if (on)
                     liveTimer.restart()
             }
-            onEngineRequested: window.cycleEngine()
+            engine: controller.engine
+            engines: window.engineOrder.map(id => ({
+                id: id,
+                label: window.engineLabels[id],
+                available: controller.programAvailable(id === "tectonic" ? "tectonic" : "latexmk")
+            }))
+            onEngineChosen: engine => {
+                controller.engine = engine
+                controller.saveSettings()
+                if (controller.livePreview)
+                    liveTimer.restart()
+            }
+            onSettingsRequested: settingsDialog.open()
             building: workspace.building
             onBuildRequested: window.build()
             onCancelRequested: workspace.cancelBuild()
@@ -388,6 +394,11 @@ ApplicationWindow {
         }
     }
 
+    SettingsDialog {
+        id: settingsDialog
+        controller: controller
+    }
+
     Toast {
         id: toast
         anchors.horizontalCenter: parent.horizontalCenter
@@ -463,6 +474,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Tab"; onActivated: window.cycleTab(1) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: window.cycleTab(-1) }
     Shortcut { sequence: "Ctrl+B"; onActivated: window.build() }
+    Shortcut { sequences: ["Ctrl+,", StandardKey.Preferences]; onActivated: settingsDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+B"; enabled: workspace.building; onActivated: workspace.cancelBuild() }
     Shortcut { sequence: "Ctrl+Alt+S"; onActivated: window.sidebarVisible = !window.sidebarVisible }
     Shortcut { sequence: "Ctrl+J"; onActivated: window.bottomPanelVisible = !window.bottomPanelVisible }

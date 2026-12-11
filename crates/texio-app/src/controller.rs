@@ -37,6 +37,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "saveSettings"]
         fn save_settings(self: Pin<&mut AppController>) -> bool;
+
+        /// Whether `program` (e.g. "latexmk", "tectonic") is on PATH.
+        #[qinvokable]
+        #[cxx_name = "programAvailable"]
+        fn program_available(self: &AppController, program: &QString) -> bool;
     }
 }
 
@@ -119,6 +124,10 @@ impl Default for AppControllerRust {
 }
 
 impl qobject::AppController {
+    fn program_available(&self, program: &QString) -> bool {
+        texio_build::runner::find_program(&program.to_string()).is_some()
+    }
+
     fn save_settings(mut self: Pin<&mut Self>) -> bool {
         let scheme = match self.color_scheme().to_string().as_str() {
             "light" => ColorScheme::Light,
