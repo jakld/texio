@@ -27,11 +27,16 @@ export QML_SOURCES_PATHS="$ROOT/crates/texio-app/qml"
 export QMAKE=${QMAKE:-qmake6}
 # (offscreen: for screenshots and self-tests of the finished AppImage)
 export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so;libqoffscreen.so"
+# linuxdeploy's Qt plugin leaves out what draws in a Wayland window; without it texio does not
+# start there.
+EGL=wayland-graphics-integration-client/libqt-plugin-wayland-egl.so
+install -Dm755 "$("$QMAKE" -query QT_INSTALL_PLUGINS)/$EGL" "$APPDIR/usr/plugins/$EGL"
 export LDAI_OUTPUT=${LDAI_OUTPUT:-texio-x86_64.AppImage}
 
 linuxdeploy-x86_64.AppImage \
   --appdir "$APPDIR" \
   --executable "$APPDIR/usr/bin/texpresso-xetex" \
+  --deploy-deps-only "$APPDIR/usr/plugins/$EGL" \
   --desktop-file packaging/linux/io.github.jakld.texio.desktop \
   --icon-file assets/logo/texio-256.png \
   --icon-filename io.github.jakld.texio \

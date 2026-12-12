@@ -52,10 +52,20 @@ jobs:
           QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake
       - name: Try the AppImage
         run: |
-          sudo apt-get install -y xvfb
-          env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u QT_ROOT_DIR \
-            QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 \
-            xvfb-run -a -s "-screen 0 1500x1000x24" scripts/selftest-git.sh "$PWD/texio-x86_64.AppImage"
+          sudo apt-get install -y xvfb weston
+          unset LD_LIBRARY_PATH QT_PLUGIN_PATH QML2_IMPORT_PATH QT_ROOT_DIR
+          export LIBGL_ALWAYS_SOFTWARE=1
+          echo "== X11"
+          QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1500x1000x24" \
+            scripts/selftest-git.sh "$PWD/texio-x86_64.AppImage"
+          echo "== Wayland"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless-backend.so --width=1500 --height=1000 --socket=wayland-test &
+          for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-test" ] && break; sleep 0.2; done
+          WAYLAND_DISPLAY=wayland-test QT_QPA_PLATFORM=wayland \
+            scripts/selftest-git.sh "$PWD/texio-x86_64.AppImage"
+          kill %1
       - uses: actions/upload-artifact@v4
         with:
           name: texio-linux

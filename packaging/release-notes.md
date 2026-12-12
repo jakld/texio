@@ -1,4 +1,7 @@
-The first preview release of texio, a LaTeX editor with a preview that follows you while you type.
+A preview release of texio, a LaTeX editor with a preview that follows you while you type.
+
+**New in 0.1.1:** the AppImage starts in Wayland sessions. The one of 0.1.0 stopped with “Failed to
+create RHI”.
 
 - **Real-time preview** (Linux): every keystroke is on the page within about 0.15 s, also in long
   documents. When you pause, the exact pages of your own TeX engine take over.
