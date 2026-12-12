@@ -1,0 +1,150 @@
+Find TeX Live files the way kpathsea does.
+
+The index of all files in ls-R is keyed by file name only. It included the documentation and
+source trees, so doc/generic/pgf/color.cfg hid tex/latex/graphics-cfg/color.cfg and the same
+for graphics.cfg: graphics fell back to dvips, without colours and images under XeTeX.
+Of the 28000 TeX input files in a full TeX Live 2025 about 9000 were resolved differently
+from kpsewhich; with this patch it is 3 (which kpsewhich does not find at all).
+
+diff --git a/src/common/texlive_provider.c b/src/common/texlive_provider.c
+index 24d4d29..0c04dbf 100644
+--- a/src/common/texlive_provider.c
++++ b/src/common/texlive_provider.c
+@@ -13,6 +13,7 @@ struct cell
+ {
+   unsigned long hash;  ///< Hash value of the key.
+   unsigned long offset;  ///< Offset in the entries buffer.
++  int rank;  ///< Rank of the directory, see `rank_dir`.
+ };
+ 
+ /// Structure representing a hash table.
+@@ -184,74 +185,35 @@ static bool has_component(const char *path, const char *component)
+   return !*component && (!*path || *path == '/');
+ }
+ 
+-// Function to rank 'dir' against 'existing' based on predefined component
+-// priority. Returns true if 'dir' has higher or equal priority.
+-static bool rank_component(const char *existing, const char *dir)
++// Ranks 'dir' (relative to the root of its tree) the way kpathsea searches for
++// XeLaTeX: TEXINPUTS is $TEXMF/tex/{xelatex,latex,xetex,generic,}//, for all
++// trees of one entry before the next entry. Lower is better. Returns -1 for
++// files that are never searched, such as documentation and package sources:
++// they often contain examples named like the real files (color.cfg).
++static int rank_dir(const char *dir)
+ {
+-  // Hardcoded lookup rules: xelatex > latex > xetex > generic.
+-  static const char *components[] = {
++  static const char *formats[] = {
+       "xelatex", "latex", "xetex", "generic", NULL,
+   };
+ 
+-  for (const char **component = components; *component; component++)
++  if (has_component(dir, "tex"))
+   {
+-    if (has_component(dir, *component))
+-      return 1;
+-    if (has_component(existing, *component))
+-      return 0;
+-  }
+-  return 0;
+-}
+-
+-// Function to compare 'dir' against 'existing' based on a common 'root'.
+-// Returns true if 'dir' should be preferred over 'existing'.
+-static bool rank(const char *existing, const char *root, const char *dir)
+-{
+-  // Ensure that 'root' is a prefix of 'existing'
+-  while (*root && *existing && *existing == *root)
+-  {
+-    existing++;
+-    root++;
+-  }
+-  // If 'root' is not fully matched or 'existing' does not continue with '/', they are not comparable
+-  if (*root || *existing != '/')
+-  {
+-    fprintf(stderr, "rank: root differ, skipping\n");
+-    return 0;
+-  }
+-  existing++; // Skip the '/' after common root
+-
+-  // Track the last '/' positions in 'existing' and 'dir'
+-  const char *eslash = existing, *dslash = dir;
+-  while (*existing && *dir == *existing)
+-  {
+-    if (*dir == '/')
+-    {
+-      eslash = existing + 1; // Update position after '/'
+-      dslash = dir + 1;      // Update position after '/'
+-    }
+-    existing++;
+-    dir++;
+-  }
+-
+-  // We found the shared prefix and the first components where paths differ.
+-  // Use rank_component to determine priority between the two.
+-  if (rank_component(eslash, dslash))
+-  {
+-    fprintf(stderr, "%s has priority over %s\n", dslash, eslash);
+-    return 1;
+-  }
+-  else
+-  {
+-    fprintf(stderr, "%s does not have priority over %s\n", dslash, eslash);
+-    return 0;
++    int i = 0;
++    for (; dir[3] && formats[i]; i++)
++      if (has_component(dir + 4, formats[i]))
++        break;
++    return i;
+   }
++  if (has_component(dir, "fonts"))
++    return has_component(dir, "fonts/source") ? -1 : 5;
++  return has_component(dir, "web2c") ? 6 : -1;
+ }
+ 
+ /// Adds a file to the hash table:
+ /// - if it is not a directory
+ /// - if it is already in the table:
+-///   rank the directories to decide which one to keep
++///   rank the directories to decide which one to keep. With the same rank the
++///   first one wins.
+ ///
+ /// @param table Pointer to the table structure.
+ /// @param root Root directory of the file.
+@@ -281,22 +243,17 @@ static void add(struct table *table,
+     return;
+   }
+ 
++  int rank = rank_dir(dir);
++  if (rank < 0)
++    return;
++
+   struct cell *c = lookup(table, name);
+   if (c->offset != 0)
+   {
+-    char *p = &table->entries.buffer[c->offset];
+-    while (p[-1])
+-      p -= 1;
+-    if (rank(p, root, dir))
+-      fprintf(
+-          stderr,
+-          "add: %s/%s/%s shadows previous binding\n  (already having: %s)\n",
+-          root, dir, name, p);
+-    else
++    if (rank >= c->rank)
+     {
+       if (LOG)
+-        fprintf(stderr, "add: skipping %s/%s/%s\n  (already having: %s)\n",
+-                root, dir, name, p);
++        fprintf(stderr, "add: skipping %s/%s/%s\n", root, dir, name);
+       return;
+     }
+   }
+@@ -338,6 +295,7 @@ static void add(struct table *table,
+   data[nlen] = 0;
+ 
+   c->offset = data - table->entries.buffer;
++  c->rank = rank;
+   table->entries.len = tlen;
+ 
+   if (table->hash.count * 3 == cell_count(table) * 2)

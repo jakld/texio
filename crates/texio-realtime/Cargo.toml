@@ -1,0 +1,18 @@
+[package]
+name = "texio-realtime"
+description = "Real-time preview for texio: drives TeXpresso's snapshotting XeTeX engine (Unix only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# The engine takes snapshots with fork(), so the crate is empty on Windows.
+[target.'cfg(unix)'.dependencies]
+blake3.workspace = true
+rustix = { version = "1", features = ["event", "fs", "net", "process"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+tempfile.workspace = true
