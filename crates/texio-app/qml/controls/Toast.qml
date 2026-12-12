@@ -1,7 +1,7 @@
 import QtQuick
 import texio
 
-// Transient message banner (floating, so it may carry a hairline border on an elevated surface).
+// Transient message banner.
 Rectangle {
     id: toast
 
@@ -14,15 +14,15 @@ Rectangle {
         hideTimer.restart()
     }
 
-    implicitWidth: Math.min(560, row.implicitWidth + 2 * Theme.space4)
-    implicitHeight: 36
-    radius: Theme.radiusCard
+    implicitWidth: Math.min(560, row.implicitWidth + 2 * Theme.space5)
+    implicitHeight: 40
+    radius: height / 2
     color: Theme.elevatedBackground
-    border.width: Theme.hairline
-    border.color: Theme.controlBorder
     opacity: 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Theme.durationNormal } }
+
+    Shadow { level: "floating" }
 
     Row {
         id: row

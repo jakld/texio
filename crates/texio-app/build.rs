@@ -8,7 +8,8 @@ const QML_FILES: &[&str] = &[
     "qml/SelfTest.qml",
     "qml/controls/UiText.qml",
     "qml/controls/FocusRing.qml",
-    "qml/controls/Hairline.qml",
+    "qml/controls/Shadow.qml",
+    "qml/controls/ScrollFade.qml",
     "qml/controls/Icon.qml",
     "qml/controls/IconButton.qml",
     "qml/controls/PushButton.qml",
@@ -85,7 +86,8 @@ fn main() {
             QResources::new()
                 .resource(asset_resource(&assets, "icons", &["svg"]))
                 .resource(asset_resource(&assets, "fonts", &["otf", "ttf"]))
-                .resource(asset_resource(&assets, "logo", &["svg", "png"])),
+                .resource(asset_resource(&assets, "logo", &["svg", "png"]))
+                .resource(asset_resource(&assets, "shadows", &["png"])),
         )
         .build();
 }

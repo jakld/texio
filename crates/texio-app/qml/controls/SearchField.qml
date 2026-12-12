@@ -10,8 +10,9 @@ T.TextField {
 
     implicitHeight: Theme.controlRegular
     implicitWidth: 200
-    leftPadding: showIcon ? Theme.space2 + 16 + Theme.space2 : Theme.space2 + 2
-    rightPadding: Theme.space2
+    leftPadding: showIcon ? Theme.space3 + 14 + Theme.space2 : Theme.space3 + 2
+    rightPadding: Theme.space3
+    hoverEnabled: true
     verticalAlignment: TextInput.AlignVCenter
     font.family: Theme.fontUi
     font.pixelSize: Theme.sizeBody
@@ -32,20 +33,25 @@ T.TextField {
     }
 
     background: Rectangle {
-        radius: Theme.radiusControl
-        color: Theme.controlBackground
-        border.width: Theme.hairline
-        border.color: control.activeFocus ? Theme.accent : Theme.controlBorder
+        radius: height / 2
+        color: control.activeFocus ? Theme.contentBackground
+             : control.hovered ? Theme.controlHover : Theme.controlBackground
+        Behavior on color { ColorAnimation { duration: Theme.durationFast } }
 
         Icon {
             visible: control.showIcon
-            x: Theme.space2
+            x: Theme.space3
             anchors.verticalCenter: parent.verticalCenter
             glyph: "search"
             size: 14
             color: Theme.textTertiary
         }
 
-        FocusRing { visible: control.activeFocus }
+        // inside the field, so neighbours and clipping panes leave it whole
+        FocusRing {
+            anchors.margins: 0
+            radius: parent.radius
+            visible: control.activeFocus
+        }
     }
 }

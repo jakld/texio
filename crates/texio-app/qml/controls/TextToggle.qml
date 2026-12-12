@@ -25,7 +25,7 @@ T.AbstractButton {
     }
 
     background: Rectangle {
-        radius: Theme.radiusControl
+        radius: height / 2
         color: control.down ? Theme.fillPressed
              : control.checked ? Theme.accentSubtle
              : control.hovered ? Theme.fillHover : "transparent"

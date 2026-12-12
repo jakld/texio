@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Templates as T
 import texio
 
-// Borderless square button for toolbars and panel headers.
+// Borderless round button for toolbars and panel headers.
 // `checked` shows a persistent "on" state (e.g. a visible panel).
 T.AbstractButton {
     id: control
@@ -27,7 +27,7 @@ T.AbstractButton {
     }
 
     background: Rectangle {
-        radius: Theme.radiusControl
+        radius: height / 2
         color: control.down ? Theme.fillPressed
              : control.checked ? Theme.accentSubtle
              : control.hovered ? Theme.fillHover : "transparent"

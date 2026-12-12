@@ -293,6 +293,7 @@ Item {
         interactive: false
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        topMargin: editor.topPadding
         contentY: flick.contentY - editor.topPadding
         delegate: Text {
             required property int index
@@ -340,9 +341,9 @@ Item {
         }
 
         Rectangle {
-            x: 0
             y: editor.cursorRectangle.y
             width: flick.contentWidth
+            radius: Theme.radiusSmall
             height: root.lineHeight
             color: Theme.editorCurrentLine
             visible: editor.activeFocus && editor.selectedText.length === 0
@@ -470,18 +471,18 @@ Item {
         readonly property real anchorX: gutter.width + editor.cursorRectangle.x - flick.contentX
         readonly property real below: editor.cursorRectangle.y - flick.contentY + root.lineHeight + 4
         width: 340
-        height: Math.min(completionList.contentHeight, 8 * 28) + 2 * Theme.space1
+        height: Math.min(completionList.contentHeight, 8 * 28) + 2 * (Theme.space1 + 2)
         x: Math.max(0, Math.min(anchorX - Theme.space6, root.width - width - Theme.space2))
         y: below + height < root.height ? below : Math.max(0, below - root.lineHeight - height - 8)
         radius: Theme.radiusCard
         color: Theme.elevatedBackground
-        border.width: Theme.hairline
-        border.color: Theme.controlBorder
+
+        Shadow { level: "floating" }
 
         ListView {
             id: completionList
             anchors.fill: parent
-            anchors.margins: Theme.space1
+            anchors.margins: Theme.space1 + 2
             clip: true
             model: root.completionItems
             currentIndex: root.completionIndex
@@ -496,8 +497,8 @@ Item {
                 readonly property bool current: index === root.completionIndex
                 width: completionList.width
                 height: 28
-                radius: Theme.radiusControl
-                color: current ? Theme.accent : (entryHover.hovered ? Theme.fillHover : "transparent")
+                radius: Theme.radiusItem
+                color: current ? Theme.accent : (entryHover.hovered ? Theme.controlHover : "transparent")
 
                 HoverHandler { id: entryHover }
                 TapHandler { onTapped: root.acceptCompletion(entry.index) }
@@ -512,8 +513,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 18
                         height: 18
-                        radius: 4
-                        color: entry.current ? Qt.rgba(1, 1, 1, 0.2) : Theme.fillHover
+                        radius: Theme.radiusSmall
+                        color: entry.current ? Qt.rgba(1, 1, 1, 0.2) : Theme.fillPressed
                         UiText {
                             anchors.centerIn: parent
                             text: ({ command: "\\", environment: "E", label: "L", citation: "B", glossary: "G" })[entry.modelData.kind]

@@ -4,7 +4,8 @@ import QtQuick.Layouts
 import texio
 
 // Source-list sidebar: project files, document outline and (later) symbols.
-Rectangle {
+// It lies on the window itself, without a surface of its own.
+Item {
     id: root
 
     required property var workspace
@@ -15,8 +16,6 @@ Rectangle {
     signal openFolderRequested()
     signal newFileRequested()
 
-    color: Theme.sidebarBackground
-
     readonly property var treeItems: JSON.parse(workspace.treeJson)
     readonly property var outlineItems: JSON.parse(workspace.outlineJson)
     readonly property int outlineMinLevel: outlineItems.reduce((m, e) => Math.min(m, e.level), 99)
@@ -25,8 +24,7 @@ Rectangle {
         property alias text: label.text
         default property alias actions: actionRow.data
         Layout.fillWidth: true
-        Layout.leftMargin: Theme.space4
-        Layout.rightMargin: Theme.space2
+        Layout.leftMargin: Theme.space3
         Layout.topMargin: Theme.space1
         Layout.bottomMargin: Theme.space1
         implicitHeight: Theme.controlRegular
@@ -45,14 +43,13 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.rightMargin: Theme.hairline
         spacing: 0
 
         SegmentedControl {
             id: tabs
             Layout.fillWidth: true
-            Layout.margins: Theme.space3
-            Layout.bottomMargin: Theme.space1
+            Layout.topMargin: (Theme.paneHeaderHeight - implicitHeight) / 2
+            Layout.bottomMargin: Layout.topMargin
             iconOnly: true
             model: [
                 { icon: "folder", text: qsTr("Files") },
@@ -209,12 +206,5 @@ Rectangle {
             text: qsTr("Open")
             onTriggered: root.openFileRequested(fileMenu.path)
         }
-    }
-
-    Hairline {
-        vertical: true
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.right: parent.right
     }
 }

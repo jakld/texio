@@ -244,7 +244,7 @@ ListView {
 
     clip: true
     spacing: pageGap
-    topMargin: Theme.space6
+    topMargin: Theme.space3
     bottomMargin: Theme.space6
     cacheBuffer: Math.max(0, height)
     boundsBehavior: Flickable.StopAtBounds
@@ -273,12 +273,11 @@ ListView {
             width: slot.w * view.renderScale
             height: slot.height
             color: "#FFFFFF"
-            border.width: Theme.hairline
-            border.color: Theme.separator
+
+            Shadow {}
 
             PdfPageImage {
                 anchors.fill: parent
-                anchors.margins: Theme.hairline
                 document: view.openDocument(slot.src)
                 currentFrame: slot.frame
                 property bool busy: false

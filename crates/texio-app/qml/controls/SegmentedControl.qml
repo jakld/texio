@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import texio
 
-// macOS-style segmented control. model: [{ text: "…", icon: "…" }, …]
+// Segmented control: a pill-shaped track, the current option on a thumb that slides. model: [{ text: "…", icon: "…" }, …]
 Item {
     id: root
 
@@ -11,37 +11,36 @@ Item {
     property bool iconOnly: false
     property int segmentMinWidth: iconOnly ? 36 : 72
     readonly property int count: model.length
-    readonly property real segmentWidth: (width - 4) / Math.max(1, count)
+    readonly property real segmentWidth: (width - 6) / Math.max(1, count)
 
     signal activated(int index)
 
-    implicitHeight: Theme.controlRegular - 2
-    implicitWidth: count * segmentMinWidth + 4
+    implicitHeight: Theme.controlRegular + 2
+    implicitWidth: count * segmentMinWidth + 6
 
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radiusControl + 1
-        color: Theme.segmentTrack
+        radius: height / 2
+        color: Theme.controlBackground
     }
 
     Rectangle {
         id: thumb
         visible: root.count > 0
-        y: 2
-        x: 2 + root.currentIndex * root.segmentWidth
+        y: 3
+        x: 3 + root.currentIndex * root.segmentWidth
         width: root.segmentWidth
-        height: root.height - 4
-        radius: Theme.radiusControl - 1
-        color: Theme.dark ? Theme.controlPressed : Theme.controlBackground
-        border.width: Theme.hairline
-        border.color: Theme.controlBorder
+        height: root.height - 6
+        radius: height / 2
+        color: Theme.thumbBackground
+        Shadow { level: "small" }
         Behavior on x { NumberAnimation { duration: Theme.durationNormal; easing.type: Theme.easing } }
     }
 
     Row {
-        x: 2
-        y: 2
-        height: root.height - 4
+        x: 3
+        y: 3
+        height: root.height - 6
 
         Repeater {
             model: root.model

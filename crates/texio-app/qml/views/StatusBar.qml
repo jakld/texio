@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import texio
 
 // Thin status bar: cursor position on the left, build state on the right.
-Rectangle {
+Item {
     id: root
 
     property int line: 1
@@ -13,18 +13,11 @@ Rectangle {
     property color statusColor: Theme.success
 
     implicitHeight: Theme.statusBarHeight
-    color: Theme.windowBackground
-
-    Hairline {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-    }
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: Theme.space3
-        anchors.rightMargin: Theme.space3
+        anchors.leftMargin: Theme.space5
+        anchors.rightMargin: Theme.space5
         spacing: Theme.space4
 
         UiText {

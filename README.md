@@ -44,8 +44,9 @@ you while you type.
   `\gls`/`\acrshort`-like commands, including your own `\newcommand`s.
 - **Editor** — tabs, LaTeX highlighting, line numbers, auto-indent, comment toggle, brace
   pairing, find and replace, project tree, outline across `\input`/`\include`.
-- **Design** — shapes, spacing and typography follow the macOS Human Interface Guidelines;
-  surfaces are solid (no translucency, no blur, no glass effects). Light and dark appearance.
+- **Design** — spacing and typography follow the macOS Human Interface Guidelines. Buttons and
+  fields are pills, panes are rounded cards; soft shadows and tone separate them, not lines.
+  Surfaces are solid (no translucency, no blur, no glass effects). Light and dark appearance.
 - **Linux and Windows** — native builds for both; AppImage, Flatpak and a Windows installer.
 
 ### Keyboard shortcuts

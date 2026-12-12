@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import texio
 
-// Settings sheet: grouped rows like macOS Settings, solid surfaces only.
+// Settings sheet: rows grouped on cards.
 Popup {
     id: root
 
@@ -36,22 +36,21 @@ Popup {
     }
 
     background: Rectangle {
-        radius: Theme.radiusPanel
+        radius: Theme.radiusSheet
         color: Theme.windowBackground
-        border.width: Theme.hairline
-        border.color: Theme.controlBorder
+        Shadow { level: "floating" }
     }
 
     component Group: Rectangle {
         default property alias rows: column.data
         Layout.fillWidth: true
-        implicitHeight: column.implicitHeight
+        implicitHeight: column.implicitHeight + 2 * column.y
         radius: Theme.radiusCard
         color: Theme.contentBackground
-        border.width: Theme.hairline
-        border.color: Theme.separator
+        Shadow {}
         Column {
             id: column
+            y: Theme.space1 + 2
             width: parent.width
         }
     }
@@ -59,7 +58,6 @@ Popup {
     component Row: Item {
         property string title
         property string detail: ""
-        property bool last: false
         default property alias control: slot.data
         width: parent ? parent.width : 0
         implicitHeight: Math.max(44, labels.implicitHeight + 2 * Theme.space2)
@@ -67,7 +65,7 @@ Popup {
         Column {
             id: labels
             anchors.left: parent.left
-            anchors.leftMargin: Theme.space3
+            anchors.leftMargin: Theme.space4
             anchors.right: slot.left
             anchors.rightMargin: Theme.space3
             anchors.verticalCenter: parent.verticalCenter
@@ -89,23 +87,16 @@ Popup {
         Item {
             id: slot
             anchors.right: parent.right
-            anchors.rightMargin: Theme.space3
+            anchors.rightMargin: Theme.space4
             anchors.verticalCenter: parent.verticalCenter
             width: childrenRect.width
             height: childrenRect.height
-        }
-        Hairline {
-            visible: !last
-            anchors.left: parent.left
-            anchors.leftMargin: Theme.space3
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
         }
     }
 
     component SectionTitle: UiText {
         Layout.topMargin: Theme.space2
-        Layout.leftMargin: Theme.space1
+        Layout.leftMargin: Theme.space4
         font.pixelSize: Theme.sizeSubheadline
         font.weight: Font.DemiBold
         color: Theme.textSecondary
@@ -117,6 +108,7 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             Layout.margins: Theme.space4
+            Layout.leftMargin: Theme.space8
             Layout.bottomMargin: 0
             UiText {
                 Layout.fillWidth: true
@@ -166,7 +158,6 @@ Popup {
                     Row {
                         title: qsTr("Reduce motion")
                         detail: qsTr("Turn off animations.")
-                        last: true
                         ToggleSwitch {
                             checked: root.controller.reduceMotion
                             onToggled: {
@@ -181,7 +172,6 @@ Popup {
                 Group {
                     Row {
                         title: qsTr("Font size")
-                        last: true
                         Stepper {
                             from: 9
                             to: 28
@@ -281,7 +271,6 @@ Popup {
                     Row {
                         title: qsTr("Typing pause before update")
                         detail: realtimeRow.visible ? qsTr("Without the real-time engine.") : ""
-                        last: true
                         Stepper {
                             from: 100
                             to: 2000

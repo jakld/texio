@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import texio
 
 // Find (and optionally replace) in the current editor.
-Rectangle {
+Item {
     id: root
 
     property var editor: null
@@ -39,8 +39,7 @@ Rectangle {
     }
 
     visible: false
-    implicitHeight: column.implicitHeight + 2 * Theme.space2
-    color: Theme.windowBackground
+    implicitHeight: column.implicitHeight + Theme.space3
 
     onEditorChanged: updateCount()
 
@@ -58,7 +57,7 @@ Rectangle {
         id: column
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.bottom: parent.bottom
         anchors.leftMargin: Theme.space3
         anchors.rightMargin: Theme.space2
         spacing: Theme.space2
@@ -145,11 +144,5 @@ Rectangle {
             }
             Item { Layout.fillWidth: true }
         }
-    }
-
-    Hairline {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
     }
 }

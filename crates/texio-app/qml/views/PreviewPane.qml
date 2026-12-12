@@ -4,7 +4,8 @@ import QtQuick.Layouts
 import texio
 
 // PDF preview: toolbar (zoom, page, live badge) above the continuous page view.
-Rectangle {
+// The pages lie on the window itself, each with its own shadow.
+Item {
     id: root
 
     // Pages to show (see PdfView.pages).
@@ -49,21 +50,16 @@ Rectangle {
         }
     }
 
-    color: Theme.canvasBackground
-
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        Rectangle {
+        Item {
             Layout.fillWidth: true
-            implicitHeight: 34
-            color: Theme.windowBackground
+            implicitHeight: Theme.paneHeaderHeight
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Theme.space2
-                anchors.rightMargin: Theme.space3
                 spacing: 2
 
                 IconButton {
@@ -107,8 +103,8 @@ Rectangle {
 
                 Rectangle {
                     visible: root.live
-                    implicitHeight: 20
-                    implicitWidth: liveRow.implicitWidth + 2 * Theme.space2
+                    implicitHeight: 24
+                    implicitWidth: liveRow.implicitWidth + 2 * Theme.space3 - 2
                     HoverHandler { id: liveHover }
                     ToolTip.visible: liveHover.hovered
                     ToolTip.delay: 600
@@ -154,7 +150,6 @@ Rectangle {
                 }
             }
         }
-        Hairline { Layout.fillWidth: true }
 
         Item {
             Layout.fillWidth: true
@@ -177,6 +172,16 @@ Rectangle {
                     item.fitToWidth = Qt.binding(() => root.fitToWidth)
                     item.pageClicked.connect(root.pageClicked)
                 }
+            }
+
+            ScrollFade {
+                visible: root.hasDocument
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+            }
+            ScrollFade {
+                visible: root.hasDocument
+                atBottom: true
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             }
 
             EmptyState {

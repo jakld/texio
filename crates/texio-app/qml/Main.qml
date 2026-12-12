@@ -75,6 +75,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        styleToolTips()
         window.configureRealtime()
         const start = controller.startupPath
         if (start.length === 0)
@@ -290,18 +291,20 @@ ApplicationWindow {
 
     Component {
         id: splitHandle
-        Rectangle {
-            id: handleLine
+        // The gap between two panes; a short grip shows up below the pointer.
+        Item {
+            id: gap
             readonly property bool horizontal: width > height
-            implicitWidth: Theme.hairline
-            implicitHeight: Theme.hairline
-            color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.separator
-            // widen the grab area without widening the visible line
-            containmentMask: Item {
-                x: handleLine.horizontal ? 0 : -3
-                y: handleLine.horizontal ? -3 : 0
-                width: handleLine.horizontal ? handleLine.width : 7
-                height: handleLine.horizontal ? 7 : handleLine.height
+            implicitWidth: Theme.paneGap
+            implicitHeight: Theme.paneGap
+            Rectangle {
+                anchors.centerIn: parent
+                width: gap.horizontal ? 40 : 4
+                height: gap.horizontal ? 4 : 40
+                radius: 2
+                color: gap.SplitHandle.pressed ? Theme.accent : Theme.textTertiary
+                opacity: gap.SplitHandle.pressed || gap.SplitHandle.hovered ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
             }
         }
     }
@@ -326,6 +329,35 @@ ApplicationWindow {
         active: controller.selfTest
         source: "SelfTest.qml"
         onLoaded: item.run()
+    }
+
+    // All tool tips share one popup; give it the look of the other floating surfaces.
+    Component {
+        id: toolTipBackground
+        Rectangle {
+            radius: Theme.radiusItem
+            color: Theme.elevatedBackground
+            Shadow { level: "small" }
+        }
+    }
+    Component {
+        id: toolTipLabel
+        UiText {
+            text: rootLayout.ToolTip.toolTip.text
+            font.pixelSize: Theme.sizeCallout
+            wrapMode: Text.WordWrap
+        }
+    }
+    function styleToolTips() {
+        const tip = rootLayout.ToolTip.toolTip
+        tip.padding = Theme.space2
+        tip.leftPadding = tip.rightPadding = Theme.space3
+        const background = toolTipBackground.createObject(window.contentItem)
+        const label = toolTipLabel.createObject(window.contentItem)
+        // the tool tip only takes in items that are not placed anywhere yet
+        background.parent = label.parent = null
+        tip.background = background
+        tip.contentItem = label
     }
 
     // ── Layout ─────────────────────────────────────────────────────────────────
@@ -375,6 +407,8 @@ ApplicationWindow {
         SplitView {
             id: mainSplit
             Layout.fillWidth: true
+            Layout.leftMargin: Theme.paneGap
+            Layout.rightMargin: Theme.paneGap
             Layout.fillHeight: true
             orientation: Qt.Horizontal
             handle: splitHandle

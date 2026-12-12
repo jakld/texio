@@ -8,21 +8,20 @@ import texio
 Menu {
     id: menu
 
-    padding: Theme.space1 + 1
+    padding: Theme.space1 + 2
     implicitWidth: 220
 
     background: Rectangle {
         implicitWidth: 220
         radius: Theme.radiusCard
         color: Theme.elevatedBackground
-        border.width: Theme.hairline
-        border.color: Theme.controlBorder
+        Shadow { level: "floating" }
     }
 
     delegate: T.MenuItem {
         id: item
         implicitWidth: menu.availableWidth
-        implicitHeight: Theme.controlSmall + 2
+        implicitHeight: Theme.controlRegular
         hoverEnabled: true
         readonly property color foreground: !item.enabled ? Theme.textTertiary
             : item.highlighted ? Theme.textOnAccent : Theme.textPrimary
@@ -47,7 +46,7 @@ Menu {
             }
         }
         background: Rectangle {
-            radius: Theme.radiusControl - 1
+            radius: Theme.radiusItem
             color: item.highlighted && item.enabled ? Theme.accent : "transparent"
         }
     }

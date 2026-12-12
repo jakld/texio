@@ -2,9 +2,10 @@ pragma Singleton
 import QtQuick
 
 // texio design tokens.
-// Shapes, spacing and type scale follow the macOS Human Interface Guidelines.
-// Materials are SOLID ONLY: no translucency, no blur, no glass. Layers are separated by
-// hairlines and slight tonal steps; shadows exist only on floating elements.
+// Spacing and type scale follow the macOS Human Interface Guidelines.
+// Materials are SOLID ONLY: no translucency, no blur, no glass.
+// Nothing is outlined: buttons and fields are filled pills, panes are rounded cards, and
+// layers are told apart by tone and a soft shadow (Shadow.qml) instead of lines.
 QtObject {
     id: theme
 
@@ -25,20 +26,23 @@ QtObject {
     readonly property int space8: 32
 
     // ── Radii ─────────────────────────────────────────────────────────────────
-    readonly property int radiusControl: 6
-    readonly property int radiusCard: 10
-    readonly property int radiusPanel: 12
+    // Buttons, fields, tabs and list rows are pills: their radius is half their height.
+    readonly property int radiusSmall: 5
+    readonly property int radiusItem: 9      // entries of a menu
+    readonly property int radiusCard: 14     // menus, groups, panes of the window
+    readonly property int radiusSheet: 22    // dialogs
 
     // ── Sizes ─────────────────────────────────────────────────────────────────
     readonly property int controlSmall: 22
-    readonly property int controlRegular: 28
-    readonly property int controlLarge: 32
-    readonly property int toolbarHeight: 44
-    readonly property int statusBarHeight: 24
-    readonly property int sidebarRowHeight: 28
+    readonly property int controlRegular: 30
+    readonly property int controlLarge: 34
+    readonly property int toolbarHeight: 52
+    readonly property int paneHeaderHeight: 40   // tabs, preview controls
+    readonly property int paneGap: 12            // between the panes of the window
+    readonly property int statusBarHeight: 28
+    readonly property int sidebarRowHeight: 30
     readonly property int iconSize: 16
     readonly property int iconSizeLarge: 18
-    readonly property int hairline: 1
 
     // ── Typography ────────────────────────────────────────────────────────────
     readonly property string fontUi: "Inter"
@@ -69,22 +73,20 @@ QtObject {
     readonly property color accentSubtle: dark ? "#163C39" : "#DDF1EE"   // selection fill, solid
 
     // Surfaces, from back to front.
-    readonly property color windowBackground: dark ? "#1C1C1E" : "#F4F4F6"
-    readonly property color sidebarBackground: dark ? "#212124" : "#EDEDF0"
-    readonly property color contentBackground: dark ? "#161618" : "#FFFFFF"
-    readonly property color canvasBackground: dark ? "#0F0F11" : "#E6E6EA"   // behind PDF pages
+    readonly property color windowBackground: dark ? "#121214" : "#F3F3F5"
+    readonly property color contentBackground: dark ? "#1C1C1F" : "#FFFFFF"  // cards
     readonly property color elevatedBackground: dark ? "#2A2A2E" : "#FFFFFF" // popovers, menus
 
-    readonly property color controlBackground: dark ? "#2F2F33" : "#FFFFFF"
-    readonly property color controlHover: dark ? "#38383D" : "#F2F2F5"
-    readonly property color controlPressed: dark ? "#424248" : "#E6E6EB"
-    readonly property color controlBorder: dark ? "#3E3E44" : "#D4D4DA"
-    readonly property color segmentTrack: dark ? "#2A2A2E" : "#E3E3E8"
-    // Fills for borderless controls (toolbar buttons, sidebar rows) on window/sidebar surfaces.
-    readonly property color fillHover: dark ? "#2C2C30" : "#E4E4E9"
-    readonly property color fillPressed: dark ? "#36363B" : "#D8D8DE"
+    // Tonal fill of buttons, fields and switch tracks; visible on the window and on cards.
+    readonly property color controlBackground: dark ? "#2B2B2F" : "#E7E7EB"
+    readonly property color controlHover: dark ? "#35353A" : "#DEDEE4"
+    readonly property color controlPressed: dark ? "#404046" : "#D3D3DA"
+    // The selected one of several: segment thumb, current tab.
+    readonly property color thumbBackground: dark ? "#45454B" : "#FFFFFF"
+    // Hover and press of controls without a fill of their own (icon buttons, list rows).
+    readonly property color fillHover: dark ? "#28282C" : "#E9E9ED"
+    readonly property color fillPressed: dark ? "#34343A" : "#DCDCE2"
 
-    readonly property color separator: dark ? "#323236" : "#DCDCE1"
     readonly property color focusRing: accent
 
     readonly property color textPrimary: dark ? "#F2F2F4" : "#1D1D1F"
@@ -96,10 +98,8 @@ QtObject {
     readonly property color warning: dark ? "#FFB224" : "#C2780A"
     readonly property color success: dark ? "#3DD68C" : "#1F8A4C"
 
-    readonly property color shadow: dark ? "#66000000" : "#26000000"
-
     // Editor
-    readonly property color editorCurrentLine: dark ? "#1E1E21" : "#F6F6F8"
+    readonly property color editorCurrentLine: dark ? "#26262A" : "#F4F4F6"
     readonly property color editorGutterText: textTertiary
     readonly property color editorSelection: dark ? "#1F4D48" : "#C8E9E4"
 

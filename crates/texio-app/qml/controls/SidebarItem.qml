@@ -23,9 +23,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        anchors.leftMargin: Theme.space2
-        anchors.rightMargin: Theme.space2
-        radius: Theme.radiusControl
+        radius: height / 2
         color: root.selected ? Theme.accentSubtle
              : area.pressed ? Theme.fillPressed
              : area.containsMouse ? Theme.fillHover : "transparent"
@@ -33,8 +31,8 @@ Item {
 
     Row {
         anchors.verticalCenter: parent.verticalCenter
-        x: Theme.space3 + root.depth * Theme.space4
-        width: parent.width - x - Theme.space4
+        x: Theme.space2 + root.depth * Theme.space4
+        width: parent.width - x - Theme.space3
         spacing: Theme.space1 + 2
 
         Icon {

@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import texio
 
 // Toolbar below the native title bar: navigation on the left, document actions on the right.
-Rectangle {
+Item {
     id: root
 
     property string projectTitle: ""
@@ -32,7 +32,6 @@ Rectangle {
     signal searchSubmitted(string text)
 
     implicitHeight: Theme.toolbarHeight
-    color: Theme.windowBackground
 
     RowLayout {
         anchors.fill: parent
@@ -96,14 +95,8 @@ Rectangle {
             ToolTip.delay: 700
         }
 
-        Hairline {
-            vertical: true
-            Layout.preferredHeight: 20
-            Layout.leftMargin: Theme.space2
-            Layout.rightMargin: Theme.space2
-        }
-
         IconButton {
+            Layout.leftMargin: Theme.space4
             iconName: "panel-bottom"
             checked: root.bottomPanelVisible
             toolTipText: qsTr("Show or hide problems and log")
@@ -131,12 +124,6 @@ Rectangle {
                 text = ""
             }
         }
-    }
-
-    Hairline {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
     }
 
     ContextMenu {

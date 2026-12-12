@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 import texio
 
-// Push button. `prominent` fills it with the accent color (one per area at most).
+// Push button: a filled pill. `prominent` fills it with the accent color (one per area at most).
 T.Button {
     id: control
 
@@ -15,8 +15,8 @@ T.Button {
 
     implicitHeight: Theme.controlRegular
     implicitWidth: Math.max(implicitHeight, implicitContentWidth + leftPadding + rightPadding)
-    leftPadding: iconName.length > 0 ? Theme.space2 + 2 : Theme.space3
-    rightPadding: showsMenuIndicator ? Theme.space2 : Theme.space3
+    leftPadding: iconName.length > 0 ? Theme.space3 : Theme.space4
+    rightPadding: showsMenuIndicator ? Theme.space3 : Theme.space4
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
     font.family: Theme.fontUi
@@ -48,12 +48,10 @@ T.Button {
     }
 
     background: Rectangle {
-        radius: Theme.radiusControl
+        radius: height / 2
         color: control.prominent
             ? (control.down ? Theme.accentPressed : control.hovered ? Theme.accentHover : Theme.accent)
             : (control.down ? Theme.controlPressed : control.hovered ? Theme.controlHover : Theme.controlBackground)
-        border.width: control.prominent ? 0 : Theme.hairline
-        border.color: Theme.controlBorder
         Behavior on color { ColorAnimation { duration: Theme.durationFast } }
         FocusRing { visible: control.visualFocus }
     }

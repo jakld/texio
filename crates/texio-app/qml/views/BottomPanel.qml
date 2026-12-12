@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import texio
 
-// Problems and raw build log.
+// Problems and raw build log, on a card.
 Rectangle {
     id: root
 
@@ -21,7 +21,10 @@ Rectangle {
     signal closeRequested()
     signal problemActivated(string path, int line)
 
+    radius: Theme.radiusCard
     color: Theme.contentBackground
+
+    Shadow {}
 
     function severityIcon(s) {
         return s === "error" ? "x-circle" : "alert-triangle"
@@ -34,23 +37,20 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        Hairline { Layout.fillWidth: true }
-
-        Rectangle {
+        Item {
             Layout.fillWidth: true
-            implicitHeight: 36
-            color: Theme.windowBackground
+            implicitHeight: 44
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Theme.space3
+                anchors.leftMargin: Theme.space2
                 anchors.rightMargin: Theme.space2
                 spacing: Theme.space2
 
                 SegmentedControl {
                     id: tabs
-                    Layout.preferredWidth: 220
-                    implicitHeight: Theme.controlSmall + 2
+                    Layout.preferredWidth: 230
+                    implicitHeight: Theme.controlRegular - 2
                     model: [
                         { icon: "alert-triangle", text: root.problems.length > 0 ? qsTr("Problems %1").arg(root.problems.length) : qsTr("Problems") },
                         { icon: "terminal", text: qsTr("Log") }
@@ -65,11 +65,13 @@ Rectangle {
                 }
             }
         }
-        Hairline { Layout.fillWidth: true }
 
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.leftMargin: Theme.space2
+            Layout.rightMargin: Theme.space2
+            Layout.bottomMargin: Theme.space2
             currentIndex: tabs.currentIndex
 
             Item {
@@ -80,15 +82,14 @@ Rectangle {
                     model: root.problems
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
-                    topMargin: Theme.space1
-                    bottomMargin: Theme.space1
 
                     delegate: Rectangle {
                         id: row
                         required property var modelData
                         required property int index
                         width: problemList.width
-                        height: 28
+                        height: 30
+                        radius: height / 2
                         color: hover.hovered ? Theme.fillHover : "transparent"
 
                         HoverHandler { id: hover }
