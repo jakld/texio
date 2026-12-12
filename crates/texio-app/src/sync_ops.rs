@@ -57,6 +57,23 @@ impl qobject::Workspace {
     pub fn forward_search(mut self: Pin<&mut Self>, path: &QString, line: i32) -> QString {
         let path = PathBuf::from(path.to_string());
         let line = line.max(1) as u32;
+        if *self.realtime_shown() {
+            let doc = &self.rust().realtime.doc;
+            let rects: Vec<Rect> = doc
+                .synctex
+                .iter()
+                .flat_map(|s| s.forward(&path, line))
+                .filter(|r| (r.page as usize) < doc.pages.len())
+                .map(|r| Rect {
+                    page: r.page,
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height,
+                })
+                .collect();
+            return qs(&serde_json::to_string(&rects).unwrap_or_else(|_| "[]".into()));
+        }
         let mut runs: Vec<(u32, usize, u32, u32)> = Vec::new(); // distance, run, offset, line
         let mut offset = 0;
         for (k, r) in self.rust().build.shown.iter().enumerate() {
@@ -97,6 +114,24 @@ impl qobject::Workspace {
 
     pub fn inverse_search(mut self: Pin<&mut Self>, page: i32, x: f64, y: f64) -> QString {
         let page = page.max(0) as u32;
+        if *self.realtime_shown() {
+            let found = self
+                .rust()
+                .realtime
+                .doc
+                .synctex
+                .as_ref()
+                .and_then(|s| s.inverse(page, x, y))
+                .filter(|loc| loc.file.is_file());
+            return found.map_or_else(QString::default, |loc| {
+                let path = loc.file.to_string_lossy().into_owned();
+                let location = Location {
+                    path,
+                    line: loc.line,
+                };
+                qs(&serde_json::to_string(&location).unwrap_or_default())
+            });
+        }
         let mut offset = 0u32;
         let found = self.rust().build.shown.iter().position(|r| {
             let here = page - offset < r.count;

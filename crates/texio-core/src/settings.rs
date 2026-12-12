@@ -32,6 +32,12 @@ pub struct Settings {
     pub live_preview: bool,
     /// Idle time after the last keystroke before a live build starts.
     pub live_debounce_ms: u64,
+    /// Follow every keystroke with the snapshotting XeTeX engine (Linux and macOS).
+    pub realtime: bool,
+    /// Replace its pages with exact ones of the project's engine when typing stops.
+    pub exact_pass: bool,
+    /// Idle time before that.
+    pub exact_delay_ms: u64,
     pub engine: EngineChoice,
     /// Folder that was open when texio was last closed.
     pub last_folder: Option<std::path::PathBuf>,
@@ -47,6 +53,9 @@ impl Default for Settings {
             editor_font_size: 13,
             live_preview: true,
             live_debounce_ms: 250,
+            realtime: true,
+            exact_pass: true,
+            exact_delay_ms: 1500,
             engine: EngineChoice::Pdflatex,
             last_folder: None,
             main_files: Default::default(),

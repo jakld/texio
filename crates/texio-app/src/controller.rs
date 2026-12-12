@@ -25,11 +25,16 @@ pub mod qobject {
         #[qproperty(QString, engine)]
         /// Typing pause before the live preview rebuilds.
         #[qproperty(i32, live_debounce_ms, cxx_name = "liveDebounceMs")]
+        /// Real-time preview: show every keystroke at once …
+        #[qproperty(bool, realtime)]
+        /// … and replace it with an exact build when typing stops for `exactDelayMs`.
+        #[qproperty(bool, exact_pass, cxx_name = "exactPass")]
+        #[qproperty(i32, exact_delay_ms, cxx_name = "exactDelayMs")]
         /// Dev aid: when set (env `TEXIO_SCREENSHOT`), QML saves a window capture there and quits.
         #[qproperty(QString, screenshot_path, cxx_name = "screenshotPath")]
         /// Dev aid: env `TEXIO_SELFTEST=1` runs the scripted UI self-test and exits.
         #[qproperty(bool, self_test, cxx_name = "selfTest")]
-        /// Which self-test runs: the value of `TEXIO_SELFTEST` (`1` or `thesis`).
+        /// Which self-test runs: the value of `TEXIO_SELFTEST` (`1`, `thesis` or `realtime`).
         #[qproperty(QString, self_test_suite, cxx_name = "selfTestSuite")]
         /// Folder or file given on the command line (`texio <path>`), absolute.
         #[qproperty(QString, startup_path, cxx_name = "startupPath")]
@@ -44,6 +49,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "programAvailable"]
         fn program_available(self: &AppController, program: &QString) -> bool;
+
+        /// Whether everything the real-time preview needs is installed.
+        #[qinvokable]
+        #[cxx_name = "realtimeAvailable"]
+        fn realtime_available(self: &AppController) -> bool;
     }
 }
 
@@ -55,6 +65,9 @@ pub struct AppControllerRust {
     editor_font_size: i32,
     engine: QString,
     live_debounce_ms: i32,
+    realtime: bool,
+    exact_pass: bool,
+    exact_delay_ms: i32,
     screenshot_path: QString,
     startup_path: QString,
     self_test: bool,
@@ -106,6 +119,9 @@ impl Default for AppControllerRust {
             editor_font_size: settings.editor_font_size as i32,
             engine: QString::from(engine_name(settings.engine)),
             live_debounce_ms: settings.live_debounce_ms.min(5000) as i32,
+            realtime: settings.realtime,
+            exact_pass: settings.exact_pass,
+            exact_delay_ms: settings.exact_delay_ms.min(10_000) as i32,
             screenshot_path: QString::from(
                 std::env::var("TEXIO_SCREENSHOT")
                     .unwrap_or_default()
@@ -134,6 +150,10 @@ impl qobject::AppController {
         texio_build::runner::find_program(&program.to_string()).is_some()
     }
 
+    fn realtime_available(&self) -> bool {
+        crate::realtime::available()
+    }
+
     fn save_settings(mut self: Pin<&mut Self>) -> bool {
         let scheme = match self.color_scheme().to_string().as_str() {
             "light" => ColorScheme::Light,
@@ -158,6 +178,9 @@ impl qobject::AppController {
             editor_font_size: (*self.editor_font_size()).clamp(8, 48) as u32,
             engine,
             live_debounce_ms: (*self.live_debounce_ms()).clamp(0, 5000) as u64,
+            realtime: *self.realtime(),
+            exact_pass: *self.exact_pass(),
+            exact_delay_ms: (*self.exact_delay_ms()).clamp(300, 10_000) as u64,
             ..on_disk
         };
         match settings.save(&path) {

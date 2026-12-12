@@ -16,6 +16,12 @@ ApplicationWindow {
     // Live preview latency: last keystroke → new PDF on screen.
     property real lastEditTime: 0
     property int previewLatency: -1
+    property bool latencyRealtime: false
+    // The cursor line last looked up in the preview, and which kind of pages it was in.
+    property int anchorLine: -1
+    property bool anchorRealtime: false
+    // Exact builds follow the real-time pages after a longer pause, or not at all.
+    readonly property bool exactFollows: controller.exactPass || !workspace.realtimeReady
 
     readonly property var engineLabels: ({
         "pdflatex": "pdfLaTeX", "xelatex": "XeLaTeX", "lualatex": "LuaLaTeX", "tectonic": "Tectonic"
@@ -55,7 +61,19 @@ ApplicationWindow {
     Binding { target: Theme; property: "scheme"; value: controller.colorScheme }
     Binding { target: Theme; property: "reduceMotion"; value: controller.reduceMotion }
 
+    function configureRealtime() {
+        workspace.configureRealtime(controller.livePreview && controller.realtime, !controller.exactPass)
+    }
+
+    Connections {
+        target: controller
+        function onLivePreviewChanged() { window.configureRealtime() }
+        function onRealtimeChanged() { window.configureRealtime() }
+        function onExactPassChanged() { window.configureRealtime() }
+    }
+
     Component.onCompleted: {
+        window.configureRealtime()
         const start = controller.startupPath
         if (start.length === 0)
             workspace.restoreLastFolder()
@@ -115,6 +133,41 @@ ApplicationWindow {
         case "failed": return Theme.error
         default: return Theme.success
         }
+    }
+
+    // Remembers where the cursor line is in the preview, so it can stay at the same height
+    // when real-time and exact pages replace each other.
+    function setAnchor(path, line) {
+        const view = previewPane.view
+        if (!view)
+            return []
+        const rects = JSON.parse(workspace.forwardSearch(path, line))
+        view.anchor = rects.length > 0 ? { page: rects[0].page, y: rects[0].y } : null
+        window.anchorLine = line
+        window.anchorRealtime = workspace.realtimeShown
+        return rects
+    }
+
+    function previewUpdated() {
+        const editor = editorPane.currentEditor
+        const typed = workspace.realtimeShown || workspace.liveBuild
+        if (typed && window.lastEditTime > 0) {
+            window.previewLatency = Date.now() - window.lastEditTime
+            window.latencyRealtime = workspace.realtimeShown
+            window.lastEditTime = 0
+        }
+        if (!editor)
+            return
+        const view = previewPane.view
+        if (window.anchorRealtime !== workspace.realtimeShown && view && !isNaN(view.anchorY)) {
+            const before = view.anchorY
+            const rects = setAnchor(window.currentPath, window.anchorLine)
+            if (rects.length > 0)
+                view.placePoint(rects[0].page, rects[0].y, before)
+        }
+        // Keep the part being edited in view.
+        if (typed)
+            followTimer.restart()
     }
 
     // Forward search: show `line` of `path` in the PDF.
@@ -354,6 +407,13 @@ ApplicationWindow {
                         onEdited: {
                             outlineTimer.restart()
                             window.lastEditTime = Date.now()
+                            const line = editorPane.currentEditor ? editorPane.currentEditor.cursorLine : -1
+                            if (line > 0 && workspace.realtimeReady
+                                && (!workspace.realtimeShown || line !== window.anchorLine)) {
+                                window.setAnchor(window.currentPath, line)
+                                if (!workspace.realtimeShown)
+                                    workspace.expectEdit(window.currentPath, line)
+                            }
                             if (controller.livePreview)
                                 liveTimer.restart()
                         }
@@ -363,19 +423,12 @@ ApplicationWindow {
                         visible: window.previewVisible
                         live: controller.livePreview
                         busy: workspace.building || workspace.previewing
-                        latency: window.previewLatency
+                        latency: window.latencyRealtime === workspace.realtimeShown ? window.previewLatency : -1
                         pages: workspace.pagesJson
-                        onUpdated: {
-                            if (!workspace.liveBuild)
-                                return
-                            if (window.lastEditTime > 0) {
-                                window.previewLatency = Date.now() - window.lastEditTime
-                                window.lastEditTime = 0
-                            }
-                            // Keep the part being edited in view.
-                            if (editorPane.currentEditor)
-                                followTimer.restart()
-                        }
+                        realtime: workspace.realtimeShown
+                        engineLabel: window.engineLabel
+                        onUpdated: window.previewUpdated()
+                        onVisiblePagesChanged: (first, last) => workspace.setVisiblePages(first, last)
                         onPageClicked: (page, x, y) => window.syncFromPdf(page, x, y)
                         SplitView.preferredWidth: Math.round(mainSplit.width * 0.42)
                         SplitView.minimumWidth: 280
@@ -444,15 +497,20 @@ ApplicationWindow {
     Timer {
         id: followTimer
         interval: 50
-        onTriggered: if (editorPane.currentEditor)
-            window.syncToPdf(window.currentPath, editorPane.currentEditor.cursorLine, true)
+        onTriggered: {
+            if (!editorPane.currentEditor)
+                return
+            const rects = window.setAnchor(window.currentPath, editorPane.currentEditor.cursorLine)
+            if (rects.length > 0)
+                previewPane.showRect(rects[0], true)
+        }
     }
 
     Timer {
         id: liveTimer
-        interval: Math.max(0, controller.liveDebounceMs)
+        interval: Math.max(0, workspace.realtimeReady ? controller.exactDelayMs : controller.liveDebounceMs)
         onTriggered: {
-            if (!controller.livePreview)
+            if (!controller.livePreview || !window.exactFollows)
                 return
             editorPane.flushAll()
             workspace.liveUpdate(controller.engine)
@@ -463,7 +521,7 @@ ApplicationWindow {
     Timer {
         id: settleTimer
         interval: 4000
-        running: workspace.previewStale && controller.livePreview && !workspace.building
+        running: workspace.previewStale && controller.livePreview && window.exactFollows && !workspace.building
                  && !workspace.previewing && !liveTimer.running
         onTriggered: workspace.settle(controller.engine)
     }

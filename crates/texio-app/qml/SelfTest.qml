@@ -23,6 +23,13 @@ QtObject {
 
     // Each step runs after the previous one; a step may return a delay in ms.
     function run() {
+        // the other suites test the exact preview
+        controller.realtime = controller.selfTestSuite === "realtime"
+        if (controller.selfTestSuite === "realtime") {
+            steps = realtimeSteps()
+            next()
+            return
+        }
         if (controller.selfTestSuite === "thesis") {
             steps = thesisSteps()
             next()
@@ -354,6 +361,125 @@ QtObject {
             },
         ]
     }
+
+    // TEXIO_SELFTEST=realtime on a copy of tests/fixtures/thesis-project: typing shows
+    // real-time pages at once, and exact ones replace them after a pause. Needs the engine
+    // (scripts/build-engine.sh).
+    function realtimeSteps() {
+        const type = () => {
+            const e = editor()
+            window.previewLatency = -1
+            e.textEdit.insert(e.textEdit.cursorPosition, "wort ")
+            return { until: () => window.previewLatency >= 0, timeout: 5000 }
+        }
+        const typed = () => {
+            latencies.push(window.previewLatency)
+            check("real-time pages stay while typing", workspace.realtimeShown)
+            return 60
+        }
+        const cursorOnScreen = () => {
+            const r = JSON.parse(workspace.forwardSearch(window.currentPath, editor().cursorLine))
+            return r.length > 0 ? previewPane.view.pointOnScreen(r[0].page, r[0].y) : NaN
+        }
+        return [
+            () => ({ until: () => workspace.mainFile.length > 0 && editor() !== null, timeout: 15000 }),
+            () => {
+                check("engine found", controller.realtimeAvailable())
+                window.build()
+                return { until: () => !workspace.building, timeout: 180000 }
+            },
+            () => {
+                check("full build is clean", workspace.errorCount === 0, workspace.diagnosticsJson)
+                check("exact pages after a full build", !workspace.realtimeShown && workspace.pdfUrl.length > 0)
+                return { until: () => workspace.realtimeReady, timeout: 60000 }
+            },
+            () => {
+                check("engine has read the document", workspace.realtimeReady)
+                workspace.openFile(workspace.rootPath + "/docs/chapters/figures.tex")
+                // references and citations of the full build are read again
+                return 5000
+            },
+            () => {
+                const e = editor()
+                e.goToLine(3, 1)
+                window.syncToPdf(window.currentPath, 3, false)
+                return 300
+            },
+            () => {
+                shot("exact")
+                positionBefore = cursorOnScreen()
+                check("cursor line is in the exact preview", !isNaN(positionBefore))
+                return type()
+            },
+            () => {
+                typed()
+                const after = cursorOnScreen()
+                check("the line stays where it was", Math.abs(after - positionBefore) < 12,
+                      positionBefore + " → " + after)
+                shot("realtime")
+                return 60
+            },
+            type, typed, type, typed, type, typed, type, typed,
+            type, typed, type, typed, type, typed, type, typed,
+            () => {
+                const sorted = latencies.slice().sort((a, b) => a - b)
+                console.log("INFO latencies " + latencies.join(" ") + " ms, median " + sorted[sorted.length >> 1])
+                check("a keystroke is on screen within a second", sorted[sorted.length - 1] < 1000)
+                positionBefore = cursorOnScreen()
+                return { until: () => !workspace.realtimeShown, timeout: 30000 }
+            },
+            () => {
+                check("exact pages follow", !workspace.realtimeShown && workspace.liveBuild)
+                check("exact pages are clean", workspace.errorCount === 0, workspace.diagnosticsJson)
+                check("references are resolved", workspace.diagnosticsJson.indexOf("undefined") < 0, workspace.diagnosticsJson)
+                check("no page is missing", previewPane.view.pageCount > 5, String(previewPane.view.pageCount))
+                const after = cursorOnScreen()
+                check("the line stays where it was", Math.abs(after - positionBefore) < 12,
+                      positionBefore + " → " + after)
+                shot("settled")
+                // half a command: the exact preview would show the old page
+                const e = editor()
+                window.previewLatency = -1
+                e.textEdit.insert(e.textEdit.cursorPosition, "\\begin{itemi")
+                return 6000
+            },
+            () => {
+                const n = previewPane.view.pageCount
+                check("an unfinished command does not empty the preview", n > 5, String(n))
+                controller.exactPass = false
+                const e = editor()
+                for (let i = 0; i < 13; i++)
+                    e.textEdit.remove(e.textEdit.cursorPosition - 1, e.textEdit.cursorPosition)
+                window.previewLatency = -1
+                e.textEdit.insert(e.textEdit.cursorPosition, "ohne Nachlauf ")
+                return 4000
+            },
+            () => {
+                check("without exact pass real-time pages stay", workspace.realtimeShown && !workspace.previewing)
+                check("real-time pages are clean", workspace.errorCount === 0, workspace.diagnosticsJson)
+                controller.realtime = false
+                return { until: () => !workspace.realtimeShown, timeout: 10000 }
+            },
+            () => {
+                check("switched off", !workspace.realtimeShown && !workspace.realtimeReady)
+                controller.exactPass = true
+                controller.realtime = true
+                return { until: () => workspace.realtimeReady, timeout: 60000 }
+            },
+            () => {
+                check("switched on again", workspace.realtimeReady)
+                settingsDialog.open()
+                return 500
+            },
+            () => {
+                shot("settings")
+                return 10
+            },
+        ]
+    }
+
+    property var latencies: []
+    property real positionBefore: NaN
 
     function next() {
         if (index >= steps.length) {

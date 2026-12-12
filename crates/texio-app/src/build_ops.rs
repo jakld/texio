@@ -28,6 +28,8 @@ pub enum JobKind {
 /// A build to run.
 pub struct Job {
     pub kind: JobKind,
+    /// Number of edits its text contains (see `realtime::Chooser`).
+    pub edits: u64,
     /// The project the job belongs to (for display paths and the cache).
     pub project_dir: PathBuf,
 }
@@ -67,6 +69,9 @@ struct RunItem {
     src: String,
     first: u32,
     count: i64,
+    /// Page size in points; 0 if it is only known to the PDF.
+    w: f32,
+    h: f32,
 }
 
 /// A PDF of unknown length, shown as a whole.
@@ -120,15 +125,16 @@ struct DiagItem {
 }
 
 /// The outcome of a build for the status bar and the problems panel.
-struct Status<'a> {
-    live: bool,
-    diagnostics: &'a [Diagnostic],
-    log: &'a str,
-    millis: u128,
-    failed: bool,
+pub(crate) struct Status<'a> {
+    pub live: bool,
+    pub diagnostics: &'a [Diagnostic],
+    pub log: &'a str,
+    /// 0 if unknown.
+    pub millis: u128,
+    pub failed: bool,
     /// Nothing new can be shown.
-    no_pdf: bool,
-    spawn_error: Option<&'a str>,
+    pub no_pdf: bool,
+    pub spawn_error: Option<&'a str>,
 }
 
 /// Per-project cache directory (live builds, viewer copies of PDFs).
@@ -175,6 +181,7 @@ impl qobject::Workspace {
                 extra_args: vec![],
                 env: vec![],
             }),
+            edits: self.rust().realtime.chooser.edits,
             project_dir,
         };
         self.as_mut().start_job(job);
@@ -221,6 +228,7 @@ impl qobject::Workspace {
             } else {
                 JobKind::Live(spec)
             },
+            edits: self.rust().realtime.chooser.edits,
             project_dir,
         };
         self.as_mut().start_job(job);
@@ -300,7 +308,8 @@ impl qobject::Workspace {
                 }
                 JobKind::Live(spec) => JobResult::Live(doc.update(spec, &control, &mut |p| {
                     let (p, dir) = (p.clone(), job.project_dir.clone());
-                    let _ = qt.queue(move |obj| obj.apply_live(&dir, &p));
+                    let edits = job.edits;
+                    let _ = qt.queue(move |obj| obj.apply_live(&dir, &p, edits));
                 })),
                 JobKind::Settle(spec) => JobResult::Live(doc.settle(spec, &control.cancel)),
             };
@@ -346,11 +355,14 @@ impl qobject::Workspace {
                     },
                 );
                 if !runs.is_empty() {
-                    self.as_mut().show_runs(runs);
+                    let errors = counts(&out.diagnostics).0;
+                    self.as_mut().show_exact(runs, job.edits, errors, true);
                 }
+                // references, citations and contents for the real-time engine
+                self.rescan_realtime();
             }
             JobResult::Live(p) if p.cancelled && p.region_passes + p.whole_passes == 0 => {}
-            JobResult::Live(p) => self.as_mut().apply_live(&job.project_dir, &p),
+            JobResult::Live(p) => self.as_mut().apply_live(&job.project_dir, &p, job.edits),
         }
         if let Some(next) = pending {
             self.start_job(next);
@@ -358,7 +370,7 @@ impl qobject::Workspace {
     }
 
     /// Shows the state of a live update, finished or not.
-    fn apply_live(mut self: Pin<&mut Self>, project_dir: &Path, p: &Progress) {
+    fn apply_live(mut self: Pin<&mut Self>, project_dir: &Path, p: &Progress, edits: u64) {
         // (an update that found nothing to do leaves the status of the last build alone)
         if p.region_passes + p.whole_passes > 0 || p.spawn_error.is_some() {
             self.as_mut().apply_status(
@@ -375,11 +387,13 @@ impl qobject::Workspace {
             );
         }
         if !p.runs.is_empty() {
-            self.as_mut().show_runs(p.runs.clone());
+            let errors = counts(&p.diagnostics).0;
+            self.as_mut()
+                .show_exact(p.runs.clone(), edits, errors, false);
         }
     }
 
-    fn apply_status(mut self: Pin<&mut Self>, project_dir: &Path, s: &Status) {
+    pub(crate) fn apply_status(mut self: Pin<&mut Self>, project_dir: &Path, s: &Status) {
         if let Some(err) = s.spawn_error {
             self.as_mut().set_build_state(qs("failed"));
             self.as_mut().set_build_summary(qs("Build could not start"));
@@ -417,6 +431,7 @@ impl qobject::Workspace {
             "ok"
         };
         let mut summary = match state {
+            _ if s.millis == 0 => "Preview updated".to_owned(),
             "failed" => format!("Build failed after {}", seconds(s.millis)),
             _ if s.live => format!("Preview updated in {}", seconds(s.millis)),
             _ => format!("Built in {}", seconds(s.millis)),
@@ -440,40 +455,89 @@ impl qobject::Workspace {
         self.as_mut().set_build_summary(qs(&summary));
     }
 
-    /// Points the preview at `runs`. Does nothing when the same pages are shown already.
-    pub(crate) fn show_runs(mut self: Pin<&mut Self>, runs: Vec<PageRun>) {
-        let pages = |runs: &[PageRun]| -> Vec<(PathBuf, u32, u32)> {
-            runs.iter()
-                .map(|r| (r.sheet.pdf.clone(), r.first, r.count))
-                .collect()
-        };
-        let new = pages(&runs);
-        let changed = pages(&self.rust().build.shown) != new;
+    /// Exact pages of a text with `edits` edits have arrived. They are shown unless there is
+    /// something newer from the real-time engine.
+    fn show_exact(
+        mut self: Pin<&mut Self>,
+        runs: Vec<PageRun>,
+        edits: u64,
+        errors: usize,
+        full: bool,
+    ) {
         {
             let mut rust = self.as_mut().rust_mut();
             rust.synctex
                 .retain(|file, _| runs.iter().any(|r| r.sheet.synctex.as_ref() == Some(file)));
             rust.build.shown = runs;
+            let ready = rust.realtime.doc.ready;
+            rust.realtime
+                .chooser
+                .exact_arrived(edits, errors, full || !ready);
         }
-        if !changed {
+        self.refresh_view();
+    }
+
+    /// Passes the pages that should be on screen to the PDF view.
+    pub(crate) fn refresh_view(mut self: Pin<&mut Self>) {
+        let realtime = {
+            let mut rust = self.as_mut().rust_mut();
+            let rust = &mut *rust;
+            let exact = !rust.build.shown.is_empty();
+            let rt = &mut rust.realtime;
+            rt.chooser.choose(&rt.doc, exact)
+        };
+        let items: Vec<RunItem> = if realtime {
+            let pages = &self.rust().realtime.doc.pages;
+            let mut size = pages
+                .iter()
+                .flatten()
+                .next()
+                .map_or((595.0, 842.0), |p| (p.w, p.h));
+            pages
+                .iter()
+                .map(|p| {
+                    if let Some(p) = p {
+                        size = (p.w, p.h);
+                    }
+                    RunItem {
+                        src: p
+                            .as_ref()
+                            .map(|p| paths::to_url(&p.pdf))
+                            .unwrap_or_default(),
+                        first: 0,
+                        count: 1,
+                        w: size.0,
+                        h: size.1,
+                    }
+                })
+                .collect()
+        } else {
+            self.rust()
+                .build
+                .shown
+                .iter()
+                .map(|r| RunItem {
+                    src: paths::to_url(&r.sheet.pdf),
+                    first: r.first,
+                    count: if r.count == ALL_PAGES {
+                        -1
+                    } else {
+                        i64::from(r.count)
+                    },
+                    w: 0.0,
+                    h: 0.0,
+                })
+                .collect()
+        };
+        if *self.realtime_shown() != realtime {
+            self.as_mut().set_realtime_shown(realtime);
+        }
+        let json = qs(&serde_json::to_string(&items).unwrap_or_else(|_| "[]".into()));
+        if *self.pages_json() == json {
             return;
         }
-        let items: Vec<RunItem> = new
-            .iter()
-            .map(|(pdf, first, count)| RunItem {
-                src: paths::to_url(pdf),
-                first: *first,
-                count: if *count == ALL_PAGES {
-                    -1
-                } else {
-                    i64::from(*count)
-                },
-            })
-            .collect();
         let url = items.first().map(|i| i.src.clone()).unwrap_or_default();
-        self.as_mut().set_pages_json(qs(
-            &serde_json::to_string(&items).unwrap_or_else(|_| "[]".into())
-        ));
+        self.as_mut().set_pages_json(json);
         self.as_mut().set_pdf_url(qs(&url));
         let serial = *self.pdf_serial() + 1;
         self.as_mut().set_pdf_serial(serial);
@@ -506,6 +570,8 @@ impl qobject::Workspace {
         } else {
             vec![]
         };
-        self.show_runs(runs);
+        let edits = self.rust().realtime.chooser.edits;
+        self.as_mut().show_exact(runs, edits, 0, true);
+        self.ensure_realtime();
     }
 }

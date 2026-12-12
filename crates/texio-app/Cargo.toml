@@ -15,6 +15,7 @@ path = "src/main.rs"
 texio-core.workspace = true
 texio-build.workspace = true
 texio-synctex.workspace = true
+texio-realtime.workspace = true
 blake3.workspace = true
 cxx = "1"
 cxx-qt = "0.10"

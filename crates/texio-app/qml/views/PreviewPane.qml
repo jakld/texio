@@ -11,6 +11,10 @@ Rectangle {
     property string pages: "[]"
     property bool live: true
     property bool busy: false
+    // The pages come from the real-time engine (and will be replaced by exact ones).
+    property bool realtime: false
+    // Name of the engine behind the exact pages.
+    property string engineLabel: ""
     // Keystroke-to-preview time of the last live update in ms, -1 if unknown.
     property int latency: -1
     property real zoom: 1.0
@@ -22,6 +26,7 @@ Rectangle {
     signal pageClicked(int page, real x, real y)
     // New pages are on screen.
     signal updated()
+    signal visiblePagesChanged(int first, int last)
 
     function setZoom(z) {
         zoom = Math.min(4, Math.max(0.25, z))
@@ -100,6 +105,12 @@ Rectangle {
                     visible: root.live
                     implicitHeight: 20
                     implicitWidth: liveRow.implicitWidth + 2 * Theme.space2
+                    HoverHandler { id: liveHover }
+                    ToolTip.visible: liveHover.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: root.realtime
+                        ? qsTr("Follows every keystroke. Line and page breaks may differ until the exact pages arrive.")
+                        : qsTr("These pages are what a full build produces.")
                     radius: height / 2
                     color: Theme.accentSubtle
                     Row {
@@ -122,9 +133,14 @@ Rectangle {
                             }
                         }
                         UiText {
-                            text: root.latency >= 0
-                                ? qsTr("Live · %1 s").arg((root.latency / 1000).toFixed(1))
-                                : qsTr("Live")
+                            text: {
+                                const name = root.realtime ? qsTr("Real time · XeTeX")
+                                           : root.engineLabel.length > 0 ? qsTr("Exact · %1").arg(root.engineLabel)
+                                           : qsTr("Live")
+                                return root.latency < 0 ? name
+                                     : name + (root.latency < 1000 ? qsTr(" · %1 ms").arg(root.latency)
+                                                                   : qsTr(" · %1 s").arg((root.latency / 1000).toFixed(1)))
+                            }
                             font.pixelSize: Theme.sizeSubheadline
                             font.weight: Font.DemiBold
                             font.features: { "tnum": 1 }
@@ -148,6 +164,9 @@ Rectangle {
                 onLoaded: {
                     item.pages = Qt.binding(() => root.pages)
                     item.updated.connect(root.updated)
+                    const report = () => root.visiblePagesChanged(item.firstVisible, item.lastVisible)
+                    item.firstVisibleChanged.connect(report)
+                    item.lastVisibleChanged.connect(report)
                     item.zoom = Qt.binding(() => root.zoom)
                     item.fitToWidth = Qt.binding(() => root.fitToWidth)
                     item.pageClicked.connect(root.pageClicked)

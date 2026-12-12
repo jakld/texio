@@ -52,6 +52,10 @@ pub mod qobject {
         #[qproperty(bool, preview_ready, cxx_name = "previewReady")]
         /// Contents lists or page references in the preview are out of date (see `settle`).
         #[qproperty(bool, preview_stale, cxx_name = "previewStale")]
+        /// The real-time engine follows every edit (see realtime_ops.rs).
+        #[qproperty(bool, realtime_ready, cxx_name = "realtimeReady")]
+        /// The pages on screen come from the real-time engine, not from an exact build.
+        #[qproperty(bool, realtime_shown, cxx_name = "realtimeShown")]
         /// Bumped whenever the displayed pages change.
         #[qproperty(i32, pdf_serial, cxx_name = "pdfSerial")]
         #[qproperty(QString, diagnostics_json, cxx_name = "diagnosticsJson")]
@@ -168,6 +172,21 @@ pub mod qobject {
         #[qinvokable]
         fn settle(self: Pin<&mut Workspace>, engine: &QString);
 
+        /// Switches the real-time preview; `alone` if no exact builds follow it.
+        #[qinvokable]
+        #[cxx_name = "configureRealtime"]
+        fn configure_realtime(self: Pin<&mut Workspace>, enabled: bool, alone: bool);
+
+        /// Pages (0-based) on screen: they are updated first.
+        #[qinvokable]
+        #[cxx_name = "setVisiblePages"]
+        fn set_visible_pages(self: &Workspace, first: i32, last: i32);
+
+        /// The line being edited, for when the exact preview is on screen.
+        #[qinvokable]
+        #[cxx_name = "expectEdit"]
+        fn expect_edit(self: &Workspace, path: &QString, line: i32);
+
         /// Forward search: JSON list of rectangles `{page, x, y, width, height}` (PDF points).
         #[qinvokable]
         #[cxx_name = "forwardSearch"]
@@ -225,6 +244,8 @@ pub struct WorkspaceRust {
     pages_json: QString,
     preview_ready: bool,
     preview_stale: bool,
+    realtime_ready: bool,
+    realtime_shown: bool,
     pdf_url: QString,
     pdf_serial: i32,
     diagnostics_json: QString,
@@ -233,6 +254,7 @@ pub struct WorkspaceRust {
     warning_count: i32,
     build_millis: i32,
     pub(crate) build: crate::build_ops::BuildState,
+    pub(crate) realtime: crate::realtime_ops::RealtimeState,
     /// SyncTeX data of the PDFs on screen by file, parsed on first use.
     pub(crate) synctex: HashMap<PathBuf, Option<texio_synctex::Synctex>>,
     /// Labels, citations and definitions for completion (refreshed with the outline).
@@ -264,6 +286,8 @@ impl Default for WorkspaceRust {
             pages_json: QString::from("[]"),
             preview_ready: false,
             preview_stale: false,
+            realtime_ready: false,
+            realtime_shown: false,
             pdf_url: QString::default(),
             pdf_serial: 0,
             diagnostics_json: QString::from("[]"),
@@ -272,6 +296,7 @@ impl Default for WorkspaceRust {
             warning_count: 0,
             build_millis: 0,
             build: Default::default(),
+            realtime: Default::default(),
             synctex: HashMap::new(),
             index: Default::default(),
             root: None,
@@ -501,19 +526,23 @@ impl qobject::Workspace {
     }
 
     pub fn close_tab(mut self: Pin<&mut Self>, id: i32) {
-        let next = {
+        let (closed, next) = {
             let mut rust = self.as_mut().rust_mut();
             let Some(idx) = rust.docs.iter().position(|d| d.id == id) else {
                 return;
             };
-            rust.docs.remove(idx);
+            let closed = rust.docs.remove(idx);
             let n = rust.docs.len();
-            if n > 0 {
+            let next = if n > 0 {
                 rust.docs[idx.min(n - 1)].id
             } else {
                 0
-            }
+            };
+            (closed, next)
         };
+        if let Some(path) = closed.doc.path() {
+            self.buffer_closed(path.to_path_buf());
+        }
         self.as_mut().tab_closed(id);
         if *self.current_id() == id {
             self.as_mut().set_current_id(next);
@@ -536,15 +565,22 @@ impl qobject::Workspace {
 
     pub fn set_text(mut self: Pin<&mut Self>, id: i32, text: &QString) {
         let text = text.to_string();
-        let dirty_changed = {
+        let (dirty_changed, edited) = {
             let mut rust = self.as_mut().rust_mut();
             let Some(d) = rust.doc_mut(id) else { return };
             let was_dirty = d.doc.is_dirty();
+            let changed = d.doc.text() != text.as_str();
             d.doc.set_text(&text);
-            was_dirty != d.doc.is_dirty()
+            (
+                was_dirty != d.doc.is_dirty(),
+                d.doc.path().filter(|_| changed).map(Path::to_path_buf),
+            )
         };
         if dirty_changed {
-            self.bump_revision();
+            self.as_mut().bump_revision();
+        }
+        if let Some(path) = edited {
+            self.buffer_edited(path, text);
         }
     }
 
@@ -668,6 +704,7 @@ impl qobject::Workspace {
             }
         }
         self.as_mut().set_main_file(qs(&p.to_string_lossy()));
+        self.as_mut().ensure_realtime();
         self.refresh_outline();
     }
 

@@ -12,7 +12,9 @@ import texio
 ListView {
     id: view
 
-    // JSON list of {src, first, count}; count -1 stands for all pages of the file.
+    // JSON list of {src, first, count, w, h}; count -1 stands for all pages of the file. If
+    // the page size (w, h) is given, the file is only opened when the page comes into view,
+    // and an empty src is a page that is not rendered yet.
     property string pages: "[]"
     property real zoom: 1.0
     property bool fitToWidth: true
@@ -32,6 +34,18 @@ ListView {
     // The pages of the last `pages` value are on screen.
     signal updated()
 
+    // A point on a page {page, y} to watch, and where it was on screen (pixels from the top,
+    // NaN if it was not visible) just before the last update.
+    property var anchor: null
+    property real anchorY: NaN
+
+    // Pages on screen.
+    readonly property int firstVisible: Math.max(0, indexAt(contentX + width / 2, contentY + pageGap))
+    readonly property int lastVisible: {
+        const i = indexAt(contentX + width / 2, contentY + height - pageGap)
+        return i < 0 ? Math.max(firstVisible, pageCount - 1) : i
+    }
+
     // Highlighted rectangle after a forward search (PDF points), fades out.
     property int markPage: -1
     property rect markRect
@@ -39,6 +53,11 @@ ListView {
     // Open documents by URL, and the page list waiting for its documents.
     property var documents: ({})
     property var pending: null
+    // URLs of documents no page uses, oldest first. Some are kept open, as the preview goes
+    // back and forth between real-time and exact pages. (On Windows an open file cannot be
+    // deleted.)
+    property var spare: []
+    readonly property int maxSpare: Qt.platform.os === "windows" ? 0 : 40
 
     function scrollToPoint(page, yPt) {
         if (page < 0 || page >= pageModel.count)
@@ -59,6 +78,21 @@ ListView {
         scrollToPoint(page, yPt)
     }
 
+    // Scrolls so that the point is `offset` pixels below the top of the view.
+    function placePoint(page, yPt, offset) {
+        if (page < 0 || page >= pageModel.count)
+            return
+        positionViewAtIndex(page, ListView.Beginning)
+        contentY = Math.max(originY - topMargin, contentY + yPt * renderScale - offset)
+        returnToBounds()
+    }
+
+    function pointOnScreen(page, yPt) {
+        const item = itemAtIndex(page)
+        const y = item ? item.y + yPt * renderScale - contentY : NaN
+        return y >= 0 && y <= height ? y : NaN
+    }
+
     function mark(page, x, y, w, h) {
         markPage = page
         markRect = Qt.rect(x, y, w, h)
@@ -67,17 +101,29 @@ ListView {
 
     function load() {
         pending = JSON.parse(pages)
-        for (const run of pending) {
-            if (!documents[run.src])
-                documents[run.src] = documentComponent.createObject(view, { source: run.src })
-        }
+        pending.forEach((run, i) => {
+            // pages of known size that are out of sight can wait
+            run.needed = run.src.length > 0 && (!(run.w > 0) || (i >= firstVisible - 1 && i <= lastVisible + 1))
+            if (run.needed)
+                openDocument(run.src)
+        })
         adopt()
+    }
+
+    function openDocument(src) {
+        if (src.length === 0)
+            return null
+        if (!documents[src])
+            documents[src] = documentComponent.createObject(view, { source: src })
+        return documents[src]
     }
 
     function adopt() {
         if (!pending)
             return
         for (const run of pending) {
+            if (!run.needed)
+                continue
             const doc = documents[run.src]
             if (doc.status === PdfDocument.Error) {
                 pending = null
@@ -90,6 +136,11 @@ ListView {
         const next = []
         let widest = 0
         for (const run of pending) {
+            if (run.w > 0) {
+                widest = Math.max(widest, run.w)
+                next.push({ src: run.src, frame: run.first, w: run.w, h: run.h })
+                continue
+            }
             const doc = documents[run.src]
             const count = run.count < 0 ? doc.pageCount : run.count
             for (let i = run.first; i < run.first + count; i++) {
@@ -102,12 +153,17 @@ ListView {
         pending = null
         if (widest > 0)
             maxPageWidthPt = widest
+        anchorY = anchor ? pointOnScreen(anchor.page, anchor.y) : NaN
         show(next)
+        spare = spare.filter(src => documents[src] && !used.has(src))
         for (const src of Object.keys(documents)) {
-            if (!used.has(src)) {
-                documents[src].destroy()
-                delete documents[src]
-            }
+            if (!used.has(src) && spare.indexOf(src) < 0)
+                spare.push(src)
+        }
+        while (spare.length > maxSpare) {
+            const src = spare.shift()
+            documents[src].destroy()
+            delete documents[src]
         }
         updated()
     }
@@ -194,7 +250,7 @@ ListView {
             PdfPageImage {
                 anchors.fill: parent
                 anchors.margins: Theme.hairline
-                document: view.documents[slot.src] || null
+                document: view.openDocument(slot.src)
                 currentFrame: slot.frame
                 asynchronous: true
                 cache: false

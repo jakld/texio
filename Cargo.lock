@@ -750,6 +750,7 @@ dependencies = [
  "serde_json",
  "texio-build",
  "texio-core",
+ "texio-realtime",
  "texio-synctex",
 ]
 

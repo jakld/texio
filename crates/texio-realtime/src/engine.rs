@@ -23,17 +23,20 @@ pub(crate) fn in_path(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The engine to use: `TEXIO_RT_ENGINE`, next to the running program, or in `PATH`.
+/// The engine to use: `TEXIO_RT_ENGINE`, next to the running program, in `PATH`, or where
+/// `scripts/build-engine.sh` puts it if the program runs from the build folder.
 pub fn find_engine() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(ENGINE_VAR).filter(|p| !p.is_empty()) {
         // No silent fallback if it is set to something wrong.
         return Some(PathBuf::from(p)).filter(|p| p.is_file());
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.join(ENGINE)))
+    let exe = std::env::current_exe().ok();
+    let dir = exe.as_deref().and_then(Path::parent);
+    dir.map(|d| d.join(ENGINE))
         .filter(|p| p.is_file())
         .or_else(|| in_path(ENGINE))
+        .or_else(|| dir.map(|d| d.join("../engine").join(ENGINE)))
+        .filter(|p| p.is_file())
 }
 
 /// What the engine prints: diagnostics that are also in the TeX log, and why it did not

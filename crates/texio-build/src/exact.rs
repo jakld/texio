@@ -776,7 +776,31 @@ impl ExactDoc {
                 out = again;
             }
         }
+        drop_false_alarms(&mut out.build.diagnostics);
         (out, passes)
+    }
+}
+
+/// At the end of every run LaTeX and biblatex compare what the document refers to with the
+/// files of the last run. In a run that skips most of the text these reports mean nothing,
+/// unless a reference in the region itself is undefined.
+fn drop_false_alarms(diagnostics: &mut Vec<Diagnostic>) {
+    let summary = |d: &Diagnostic| {
+        let m = d.message.to_lowercase();
+        [
+            "there were undefined",
+            "rerun to get",
+            "(re)run",
+            "may have changed",
+        ]
+        .iter()
+        .any(|s| m.contains(s))
+    };
+    if !diagnostics
+        .iter()
+        .any(|d| !summary(d) && d.message.contains("undefined"))
+    {
+        diagnostics.retain(|d| !summary(d));
     }
 }
 
@@ -1159,6 +1183,35 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
         // unchanged text with an error is not set again
         let again = doc.update(&s, &ctl, &mut |_| {});
         assert_eq!((again.region_passes, again.whole_passes), (0, 0));
+    }
+
+    #[test]
+    fn reports_about_skipped_text_are_dropped() {
+        let all = |messages: &[&str]| -> Vec<Diagnostic> {
+            messages
+                .iter()
+                .map(|m| Diagnostic {
+                    severity: Severity::Warning,
+                    file: None,
+                    line: None,
+                    message: m.to_string(),
+                })
+                .collect()
+        };
+        let mut d = all(&[
+            "There were undefined references",
+            "Package biblatex Warning: Please (re)run Biber on the file: a",
+            "Package pstcol Warning: obsolete",
+        ]);
+        drop_false_alarms(&mut d);
+        assert_eq!(d, all(&["Package pstcol Warning: obsolete"]));
+        let real = all(&[
+            "Reference `x' on page 1 undefined",
+            "There were undefined references",
+        ]);
+        let mut d = real.clone();
+        drop_false_alarms(&mut d);
+        assert_eq!(d, real);
     }
 
     #[test]

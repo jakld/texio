@@ -10,5 +10,6 @@ tests/fixtures/**/*.log
 tests/fixtures/**/*.fls
 tests/fixtures/**/*.fdb_latexmk
 tests/fixtures/**/*.synctex.gz
+!tests/fixtures/synctex/sample.synctex.gz
 tests/fixtures/**/*.pdf
 .qmlls.ini

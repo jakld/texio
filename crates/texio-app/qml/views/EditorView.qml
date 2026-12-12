@@ -100,7 +100,7 @@ Item {
 
     Timer {
         id: syncTimer
-        interval: 120
+        interval: root.workspace.realtimeReady ? 25 : 120
         onTriggered: root.workspace.setText(root.docId, editor.text)
     }
 
