@@ -1,7 +1,9 @@
 A preview release of texio, a LaTeX editor with a preview that follows you while you type.
 
-**New in 0.1.1:** the AppImage starts in Wayland sessions. The one of 0.1.0 stopped with “Failed to
-create RHI”.
+**New in 0.1.2:** texio mentions a new version in the status bar. It asks GitHub at most once a day,
+and you can switch that off in the settings. The README explains how to
+[set the AppImage up as an app](https://github.com/jakld/texio#set-it-up-as-an-app-on-ubuntu-or-debian)
+on Ubuntu and Debian.
 
 - **Real-time preview** (Linux): every keystroke is on the page within about 0.15 s, also in long
   documents. When you pause, the exact pages of your own TeX engine take over.
@@ -13,7 +15,8 @@ create RHI”.
 
 ### Downloads
 
-- **Linux** (x86-64): `texio-x86_64.AppImage`. Make it executable (`chmod +x`) and start it.
+- **Linux** (x86-64): `texio-x86_64.AppImage`. Make it executable (`chmod +x`) and start it, or
+  [add it to the application menu](https://github.com/jakld/texio#set-it-up-as-an-app-on-ubuntu-or-debian).
 - **Windows** (64-bit): the `setup.exe`. It is not signed, so Windows asks before it runs it.
 
 A TeX distribution is needed: TeX Live or MiKTeX with `latexmk`, or Tectonic.

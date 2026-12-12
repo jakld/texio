@@ -59,6 +59,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.2" date="2026-12-12">
+      <description>
+        <p>A notice in the status bar when a new version is out.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-12">
       <description>
         <p>The AppImage starts in Wayland sessions.</p>

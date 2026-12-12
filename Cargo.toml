@@ -4,7 +4,7 @@ members = ["crates/texio-core", "crates/texio-build", "crates/texio-synctex", "c
 default-members = ["crates/texio-core", "crates/texio-build", "crates/texio-synctex", "crates/texio-realtime"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/jakld/texio"
