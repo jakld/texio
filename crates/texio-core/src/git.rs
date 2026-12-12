@@ -346,10 +346,16 @@ mod tests {
         let files = [docs.join("main.tex"), docs.join("chapters/new file.tex")];
         let mut base = Baselines::default();
         base.update(&files, &docs, status.head.clone());
-        assert_eq!(base.get(&files[0]), Some("one\ntwo\n"));
+        assert!(
+            base.get(&files[0])
+                .is_some_and(|t| same_text(t, "one\ntwo\n"))
+        );
         assert_eq!(base.get(&files[1]), None);
         assert!(run(&["commit", "-qam", "second"]));
         base.update(&files, &docs, Status::of(&docs).head);
-        assert_eq!(base.get(&files[0]), Some("one\nTWO\n"));
+        assert!(
+            base.get(&files[0])
+                .is_some_and(|t| same_text(t, "one\nTWO\n"))
+        );
     }
 }

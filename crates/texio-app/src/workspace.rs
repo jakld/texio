@@ -419,7 +419,7 @@ impl qobject::Workspace {
             self.notify(&format!("“{}” is not a folder.", root.display()), true);
             return false;
         }
-        let root = root.canonicalize().unwrap_or(root);
+        let root = paths::canonical(&root);
         let name = root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -440,12 +440,13 @@ impl qobject::Workspace {
             .unwrap_or_default()));
         self.as_mut().forget_git();
         self.as_mut().refresh_tree();
-        self.as_mut().refresh_git();
         self.remember_folder(&root);
 
         if let Some(main) = main {
             self.as_mut().open_file(&qs(&main.to_string_lossy()));
         }
+        // after opening the file, so that its lines are compared in the first go
+        self.as_mut().refresh_git();
         self.as_mut().refresh_outline();
         self.as_mut().show_existing_pdf();
         true
@@ -511,7 +512,7 @@ impl qobject::Workspace {
 
     pub fn open_file(mut self: Pin<&mut Self>, path: &QString) -> i32 {
         let p = paths::from_qml(&path.to_string());
-        let p = p.canonicalize().unwrap_or(p);
+        let p = paths::canonical(&p);
         if let Some(id) = self
             .rust()
             .docs

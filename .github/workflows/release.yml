@@ -50,6 +50,12 @@ jobs:
         run: packaging/linux/build-appimage.sh
         env:
           QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake
+      - name: Try the AppImage
+        run: |
+          sudo apt-get install -y xvfb
+          env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u QT_ROOT_DIR \
+            QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 \
+            xvfb-run -a -s "-screen 0 1500x1000x24" scripts/selftest-git.sh "$PWD/texio-x86_64.AppImage"
       - uses: actions/upload-artifact@v4
         with:
           name: texio-linux
@@ -82,6 +88,14 @@ jobs:
           mkdir dist
           cp target/release/texio.exe dist/
           "$QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations --qmldir crates/texio-app/qml dist/texio.exe
+      - name: Try the bundle
+        # without the installed Qt on PATH, so that a missing file is noticed
+        shell: bash
+        run: |
+          cp "$QT_ROOT_DIR/plugins/platforms/qoffscreen.dll" .
+          mkdir -p try && cp -r dist/. try/ && mv qoffscreen.dll try/platforms/
+          export PATH="$(echo "$PATH" | tr ':' '\n' | grep -vi '/Qt/' | paste -sd:)"
+          env -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u QT_ROOT_DIR scripts/selftest-git.sh "$PWD/try/texio.exe"
       - name: Installer
         shell: pwsh
         run: |
@@ -98,12 +112,15 @@ jobs:
     needs: [linux, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          draft: true # looked at and published by hand
+          name: texio ${{ github.ref_name }}
+          body_path: packaging/release-notes.md
           files: |
             artifacts/texio-linux/*.AppImage
             artifacts/texio-windows/*.exe

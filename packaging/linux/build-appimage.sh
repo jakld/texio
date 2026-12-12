@@ -25,7 +25,8 @@ done
 # The Qt plugin deploys QML imports found in our sources, including QtQuick.Pdf.
 export QML_SOURCES_PATHS="$ROOT/crates/texio-app/qml"
 export QMAKE=${QMAKE:-qmake6}
-export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so"
+# (offscreen: for screenshots and self-tests of the finished AppImage)
+export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so;libqoffscreen.so"
 export LDAI_OUTPUT=${LDAI_OUTPUT:-texio-x86_64.AppImage}
 
 linuxdeploy-x86_64.AppImage \

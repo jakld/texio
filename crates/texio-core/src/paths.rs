@@ -21,6 +21,26 @@ pub fn from_qml(s: &str) -> PathBuf {
     PathBuf::from(percent_decode(&rest))
 }
 
+/// The real path of a file that exists, as it is usually written. Windows answers with
+/// `\\?\C:\…`; git, TeX and URLs cannot deal with that, and `/` separates nothing in it.
+pub fn canonical(path: &Path) -> PathBuf {
+    match path.canonicalize() {
+        Ok(p) if cfg!(windows) => p.to_str().map(without_verbatim).unwrap_or(p.clone()),
+        Ok(p) => p,
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+fn without_verbatim(path: &str) -> PathBuf {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => PathBuf::from(plain),
+        _ => PathBuf::from(path),
+    }
+}
+
 /// A `file://` URL for `path`, for QML `source`/`currentFolder` properties.
 pub fn to_url(path: &Path) -> String {
     let s = path.to_string_lossy().replace('\\', "/");
@@ -63,6 +83,15 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_windows_paths_the_usual_way() {
+        let plain = |s| without_verbatim(s).to_string_lossy().into_owned();
+        assert_eq!(plain(r"\\?\C:\a b\x.tex"), r"C:\a b\x.tex");
+        assert_eq!(plain(r"\\?\UNC\host\share\x"), r"\\host\share\x");
+        assert_eq!(plain(r"\\?\Volume{1}\x"), r"\\?\Volume{1}\x");
+        assert_eq!(plain(r"C:\x"), r"C:\x");
+    }
 
     #[test]
     fn converts_urls_and_paths() {

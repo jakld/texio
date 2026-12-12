@@ -68,7 +68,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install system packages (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgl-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y libgl-dev libxkbcommon-dev libfontconfig1 libdbus-1-3
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
@@ -88,6 +88,12 @@ jobs:
         run: cargo clippy -p texio-app -- -D warnings
         env:
           QMAKE: ${{ env.QT_ROOT_DIR }}/bin/qmake${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Test the core crates (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --no-fail-fast -p texio-core -p texio-synctex -p texio-build
+      - name: UI self-test of the git marks
+        shell: bash
+        run: scripts/selftest-git.sh "target/release/texio${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: Bundle Qt (Windows)
         if: runner.os == 'Windows'
         shell: bash

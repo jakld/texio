@@ -18,8 +18,19 @@ document structure, build log, SyncTeX — with a calm, modern interface and a p
 you while you type.
 
 > **Status:** preview (0.1), developed and used on Linux. The core workflow works; expect rough
-> edges. There are no ready-made downloads yet: [build it from source](#building). The Windows
-> version is built by the CI but has not been tried by hand; macOS is untested.
+> edges. The Windows version passes the automatic tests but has hardly been used by hand; macOS is
+> untested.
+
+## Download
+
+The [latest release](https://github.com/jakld/texio/releases/latest) has
+
+- **Linux** — `texio-x86_64.AppImage`: make it executable (`chmod +x`) and start it. The
+  real-time engine is inside.
+- **Windows** — `texio-…-setup.exe`. It is not signed, so Windows asks before it runs it.
+
+Both need a TeX distribution: TeX Live or MiKTeX with `latexmk`, or Tectonic. Or
+[build it from source](#building).
 
 ## Features
 
@@ -146,7 +157,7 @@ preview only. Both stages can be switched off in the settings.
 
 ## Packaging
 
-None of these has been published yet.
+Releases have the AppImage and the Windows installer; the Flatpak has not been published yet.
 
 - **AppImage** — `packaging/linux/build-appimage.sh` (uses linuxdeploy and its Qt plugin).
 - **Flatpak** — `packaging/linux/io.github.jakld.texio.yml`; generate `cargo-sources.json` with

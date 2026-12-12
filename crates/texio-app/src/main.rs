@@ -1,3 +1,6 @@
+// A window only, no console beside it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod build_ops;
 mod controller;
 mod git_ops;

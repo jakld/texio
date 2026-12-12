@@ -27,5 +27,7 @@ printf 'Not added yet.\n' > "$project/notes.tex"
   git add -A && git commit -qm "Second"
 ) &
 
+# (Qt on Windows writes its messages to the debugger otherwise)
+export QT_FORCE_STDERR_LOGGING=1
 TEXIO_SELFTEST=git XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" \
   QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" timeout 120 "$texio" "$project"

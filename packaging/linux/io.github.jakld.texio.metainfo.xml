@@ -59,7 +59,7 @@
     <control>keyboard</control>
   </supports>
   <releases>
-    <release version="0.1.0" date="2026-12-11">
+    <release version="0.1.0" date="2026-12-12">
       <description>
         <p>First preview release.</p>
       </description>

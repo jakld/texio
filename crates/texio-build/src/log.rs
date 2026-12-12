@@ -205,7 +205,7 @@ fn resolve(base: &Path, file: &str) -> PathBuf {
     } else {
         base.join(p.strip_prefix("./").unwrap_or(p))
     };
-    p.canonicalize().unwrap_or(p)
+    texio_core::paths::canonical(&p)
 }
 
 fn leading_number(s: &str) -> Option<u32> {
