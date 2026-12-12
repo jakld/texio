@@ -29,6 +29,9 @@ ChangesAssociations=yes
 [Files]
 Source: "..\..\dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "..\..\assets\logo\texio.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\..\third_party\README.md"; DestDir: "{app}\licenses"; DestName: "THIRD_PARTY.md"; Flags: ignoreversion
+Source: "..\..\assets\fonts\OFL.txt"; DestDir: "{app}\licenses"; DestName: "OFL-fonts.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\texio"; Filename: "{app}\texio.exe"; IconFilename: "{app}\texio.ico"

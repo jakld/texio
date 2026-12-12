@@ -6,17 +6,24 @@
 
 <p align="center">A modern LaTeX editor with live preview — written in Rust and Qt (cxx-qt).</p>
 
----
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+    <img src="docs/screenshot-light.png" width="860" alt="texio: project files, LaTeX source and the typeset page side by side">
+  </picture>
+</p>
 
 texio aims for the feature set people know from Kile and TeXstudio — editor and PDF side by side,
 document structure, build log, SyncTeX — with a calm, modern interface and a preview that follows
 you while you type.
 
-> **Status:** preview (0.1). The core workflow works; expect rough edges.
+> **Status:** preview (0.1), developed and used on Linux. The core workflow works; expect rough
+> edges. There are no ready-made downloads yet: [build it from source](#building). The Windows
+> version is built by the CI but has not been tried by hand; macOS is untested.
 
 ## Features
 
-- **Real-time preview** (Linux, macOS) — every keystroke is on the page within about 0.15 s,
+- **Real-time preview** (Linux) — every keystroke is on the page within about 0.15 s,
   also deep inside a 144-page thesis. A XeTeX that takes snapshots of itself
   ([TeXpresso](https://github.com/let-def/texpresso)) goes back to the last snapshot before
   the edit and sets only what follows. When you stop typing for 1.5 s, the exact pages of the
@@ -47,7 +54,7 @@ you while you type.
 - **Design** — spacing and typography follow the macOS Human Interface Guidelines. Buttons and
   fields are pills, panes are rounded cards; soft shadows and tone separate them, not lines.
   Surfaces are solid (no translucency, no blur, no glass effects). Light and dark appearance.
-- **Linux and Windows** — native builds for both; AppImage, Flatpak and a Windows installer.
+- **Linux and Windows** — native on both, with the title bar of the system.
 
 ### Keyboard shortcuts
 
@@ -71,14 +78,20 @@ you while you type.
 | `crates/texio-core` | Document model, project/root-file detection, settings (no Qt) |
 | `crates/texio-build` | Build runner, live builds (shadow dir, preamble format), log parser (no Qt) |
 | `crates/texio-synctex` | SyncTeX reader for forward and inverse search (no Qt) |
-| `crates/texio-realtime` | Real-time preview on Linux and macOS: drives TeXpresso's XeTeX (no Qt) |
+| `crates/texio-realtime` | Real-time preview (Unix): drives TeXpresso's XeTeX (no Qt) |
 | `crates/texio-app` | The Qt Quick application: cxx-qt bridges and QML |
 | `assets/` | Logo, bundled fonts (Inter, JetBrains Mono), icons |
-| `third_party/` | TeXpresso (MIT, submodule) and our patches for it |
+| `third_party/` | TeXpresso (submodule), our patches for it, licenses of third-party code |
+| `docs/` | Screenshots |
 | `packaging/` | Flatpak manifest, AppImage script, AppStream data, Windows installer |
 | `tests/fixtures/` | Sample project and SyncTeX data used by tests |
 
 ## Building
+
+```bash
+git clone https://github.com/jakld/texio
+cd texio
+```
 
 ### Requirements
 
@@ -91,7 +104,8 @@ you while you type.
 
 ```bash
 sudo apt install qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qmake6 \
-  qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-pdf \
+  qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates \
+  qml6-module-qtquick-dialogs qml6-module-qtquick-pdf \
   qt6-svg-plugins libgl-dev
 ```
 
@@ -102,16 +116,18 @@ sudo apt install qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qmak
 
 ```bash
 cargo test                    # core crates, no Qt required
-cargo run -p texio-app        # the application
+cargo run --release -p texio-app   # the application
 ```
 
 If `qmake` is not on your `PATH`, set `QMAKE=/path/to/qmake6`.
 
-The engine of the real-time preview is built separately (Linux and macOS; needs the
-development files of FreeType, HarfBuzz, Graphite2, Fontconfig, libpng and ICU):
+The engine of the real-time preview is built separately (not on Windows). Without it texio uses
+the exact preview only.
 
 ```bash
-scripts/build-engine.sh       # → target/engine/texpresso-xetex
+sudo apt install pkg-config libfreetype-dev libharfbuzz-dev libgraphite2-dev \
+  libfontconfig-dev libpng-dev libicu-dev
+scripts/build-engine.sh       # fetches the submodule, builds target/engine/texpresso-xetex
 ```
 
 A texio started from the build folder finds it there. Otherwise it looks next to itself and in
@@ -126,6 +142,8 @@ preview only. Both stages can be switched off in the settings.
 
 ## Packaging
 
+None of these has been published yet.
+
 - **AppImage** — `packaging/linux/build-appimage.sh` (uses linuxdeploy and its Qt plugin).
 - **Flatpak** — `packaging/linux/io.github.jakld.texio.yml`; generate `cargo-sources.json` with
   flatpak-cargo-generator first. TeX comes from the `org.freedesktop.Sdk.Extension.texlive`
@@ -138,7 +156,10 @@ installer for every `v*` tag and attaches them to a draft release.
 ## License
 
 texio is free software under the [GNU General Public License v3.0 or later](LICENSE).
-Bundled fonts are licensed under the SIL Open Font License 1.1 (see `assets/fonts/`).
+The bundled fonts are under the SIL Open Font License 1.1 (see `assets/fonts/`). The real-time
+engine combines [TeXpresso](https://github.com/let-def/texpresso) by Frédéric Bour (MIT) with
+XeTeX, dvipdfmx (GPL-2.0-or-later) and others; [`third_party/README.md`](third_party/README.md)
+lists them all.
 
 ## Development aids
 

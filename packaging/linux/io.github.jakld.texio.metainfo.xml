@@ -11,11 +11,12 @@
   <description>
     <p>
       texio is a LaTeX editor in the tradition of Kile and TeXstudio with a calm, modern
-      interface. The preview follows your typing: unsaved changes are compiled in the
-      background and shown within a second, without touching your files.
+      interface. The preview follows every keystroke, also in long documents: unsaved changes
+      are typeset in the background without touching your files. When you pause, the exact pages
+      of your own TeX engine take over.
     </p>
     <ul>
-      <li>Live preview with a precompiled preamble and a single engine pass per update</li>
+      <li>Real-time preview, followed by exact pages that set only the edited chapter</li>
       <li>pdfLaTeX, XeLaTeX and LuaLaTeX through latexmk, or Tectonic</li>
       <li>Problems list with jump to source, full build log</li>
       <li>SyncTeX forward and inverse search</li>
@@ -25,6 +26,16 @@
     </ul>
   </description>
   <launchable type="desktop-id">io.github.jakld.texio.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Source and typeset page side by side</caption>
+      <image>https://raw.githubusercontent.com/jakld/texio/main/docs/screenshot-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Dark appearance</caption>
+      <image>https://raw.githubusercontent.com/jakld/texio/main/docs/screenshot-dark.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/jakld/texio</url>
   <url type="bugtracker">https://github.com/jakld/texio/issues</url>
   <url type="vcs-browser">https://github.com/jakld/texio</url>
