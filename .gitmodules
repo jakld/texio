@@ -1,0 +1,3 @@
+[submodule "third_party/texpresso"]
+	path = third_party/texpresso
+	url = https://github.com/let-def/texpresso

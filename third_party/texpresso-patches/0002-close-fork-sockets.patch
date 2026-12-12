@@ -1,0 +1,41 @@
+Let abandoned snapshots end.
+
+A process that waits for its fork kept both ends of the fork's socket open. If the driver
+crashed or was killed, the fork did not see the connection close: it waited for an answer and
+its ancestors for its end, forever, with about 200 MB each.
+
+diff --git a/src/engine/main/fork.c b/src/engine/main/fork.c
+index d5b5013..0683bc7 100644
+--- a/src/engine/main/fork.c
++++ b/src/engine/main/fork.c
+@@ -70,12 +70,19 @@ pid_t texpresso_fork_with_channel(int fd, uint32_t time)
+   {
+     // In child: replace channel with new socket
+     PERROR(dup2(sockets[1], fd));
++    PERROR(close(sockets[0]));
++    PERROR(close(sockets[1]));
+   }
+   else
+   {
+     // In parent: send other end of new socket to driver
+     send_child_fd(fd, child, time, sockets[0]);
+ 
++    // Release both ends before waiting: as long as they are open here, the
++    // child does not notice that the driver is gone, and both wait forever.
++    PERROR(close(sockets[0]));
++    PERROR(close(sockets[1]));
++
+     // Wait for process to end
+     int status;
+     while (waitpid(child, &status, 0) == -1)
+@@ -105,10 +112,5 @@ pid_t texpresso_fork_with_channel(int fd, uint32_t time)
+             recvd,
+             answer[0], answer[1], answer[2], answer[3]);
+   }
+-  PERROR(close(sockets[0]));
+-
+-  // Release temporary socket
+-  PERROR(close(sockets[1]));
+-
+   return child;
+ }

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/texio-core", "crates/texio-build", "crates/texio-synctex", "crates/texio-app"]
-default-members = ["crates/texio-core", "crates/texio-build", "crates/texio-synctex"]
+members = ["crates/texio-core", "crates/texio-build", "crates/texio-synctex", "crates/texio-realtime", "crates/texio-app"]
+default-members = ["crates/texio-core", "crates/texio-build", "crates/texio-synctex", "crates/texio-realtime"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ rust-version = "1.88"
 texio-core = { path = "crates/texio-core" }
 texio-build = { path = "crates/texio-build" }
 texio-synctex = { path = "crates/texio-synctex" }
+texio-realtime = { path = "crates/texio-realtime" }
 ropey = "1.6"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

@@ -1,0 +1,30 @@
+% Everything that ties the pages of an XDV file together: fonts that are defined once, a
+% colour and a link that go on across page breaks, PDF objects that are shared by pages.
+\documentclass[a5paper]{article}
+\usepackage{fontspec}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage[colorlinks]{hyperref}
+\newcommand\filler[1]{\par Paragraph #1 is here to fill the page with words until it breaks.}
+\begin{document}
+\section{First}\label{first}
+Plain text, \textbf{bold}, \textit{italic}, \texttt{typewriter} and $a^2 + b^2 = c^2$.
+
+\begingroup
+\color{red}
+\count255=0
+\loop\advance\count255 by 1 \filler{\the\count255}\ifnum\count255<90\repeat
+
+Last red words.
+\endgroup
+
+Black again: \textbf{bold} and \textit{italic}, see \ref{first}.
+\tikz\draw[opacity=.5, line width=4pt] (0,0) -- (2,1);
+
+\newpage
+\section{Second}
+{\fontencoding{T1}\fontfamily{cmr}\selectfont A font loaded through its metrics: office.}
+\tikz\draw[opacity=.5, line width=4pt] (0,0) -- (2,1);
+\newpage\pdfpagewidth=200bp \pdfpageheight=300bp \paperheight=300bp
+A small page.
+\end{document}

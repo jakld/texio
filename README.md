@@ -66,8 +66,10 @@ you while you type.
 | `crates/texio-core` | Document model, project/root-file detection, settings (no Qt) |
 | `crates/texio-build` | Build runner, live builds (shadow dir, preamble format), log parser (no Qt) |
 | `crates/texio-synctex` | SyncTeX reader for forward and inverse search (no Qt) |
+| `crates/texio-realtime` | Real-time preview on Linux and macOS: drives TeXpresso's XeTeX (no Qt, not used by the app yet) |
 | `crates/texio-app` | The Qt Quick application: cxx-qt bridges and QML |
 | `assets/` | Logo, bundled fonts (Inter, JetBrains Mono), icons |
+| `third_party/` | TeXpresso (MIT, submodule) and our patches for it |
 | `packaging/` | Flatpak manifest, AppImage script, AppStream data, Windows installer |
 | `tests/fixtures/` | Sample project and SyncTeX data used by tests |
 
@@ -99,6 +101,14 @@ cargo run -p texio-app        # the application
 ```
 
 If `qmake` is not on your `PATH`, set `QMAKE=/path/to/qmake6`.
+
+The engine of the real-time preview is built separately (Linux and macOS; needs the
+development files of FreeType, HarfBuzz, Graphite2, Fontconfig, libpng and ICU):
+
+```bash
+scripts/build-engine.sh       # → target/engine/texpresso-xetex
+cargo test -p texio-realtime --test engine -- --ignored   # needs the engine and TeX Live
+```
 
 ## Packaging
 
