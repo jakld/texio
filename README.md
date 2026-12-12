@@ -79,7 +79,7 @@ xdg-mime default io.github.jakld.texio.desktop text/x-tex
 ```
 
 **Update** — texio tells you in the status bar when a new version is out. Download it, close texio
-and repeat step 2; the menu entry stays.
+and repeat step 2; the menu entry stays. (Step 3 again brings a new icon along, if there is one.)
 
 **Remove**:
 
