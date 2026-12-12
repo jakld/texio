@@ -30,6 +30,8 @@ pub mod qobject {
         /// … and replace it with an exact build when typing stops for `exactDelayMs`.
         #[qproperty(bool, exact_pass, cxx_name = "exactPass")]
         #[qproperty(i32, exact_delay_ms, cxx_name = "exactDelayMs")]
+        /// The preview has a window of its own.
+        #[qproperty(bool, preview_detached, cxx_name = "previewDetached")]
         /// Look for new versions (see update_ops.rs).
         #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
         /// A newer version to tell the user about, or "".
@@ -93,6 +95,7 @@ pub struct AppControllerRust {
     realtime: bool,
     exact_pass: bool,
     exact_delay_ms: i32,
+    preview_detached: bool,
     check_updates: bool,
     available_update: QString,
     screenshot_path: QString,
@@ -149,6 +152,7 @@ impl Default for AppControllerRust {
             realtime: settings.realtime,
             exact_pass: settings.exact_pass,
             exact_delay_ms: settings.exact_delay_ms.min(10_000) as i32,
+            preview_detached: settings.preview_detached,
             check_updates: settings.check_updates,
             available_update: crate::update_ops::to_announce(&settings),
             screenshot_path: QString::from(
@@ -210,6 +214,7 @@ impl qobject::AppController {
             realtime: *self.realtime(),
             exact_pass: *self.exact_pass(),
             exact_delay_ms: (*self.exact_delay_ms()).clamp(300, 10_000) as u64,
+            preview_detached: *self.preview_detached(),
             check_updates: *self.check_updates(),
             ..on_disk
         };

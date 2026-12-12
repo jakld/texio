@@ -102,6 +102,31 @@ ListView {
         returnToBounds()
     }
 
+    // Keeps what is at the top of the view there while the view gets another size. The new size
+    // may come in several steps.
+    property var held: null
+    function holdPlace() {
+        const item = itemAtIndex(firstVisible)
+        held = item ? { page: firstVisible, y: (contentY - item.y) / renderScale } : null
+        holdTimer.restart()
+    }
+    function restorePlace() {
+        if (held) {
+            forceLayout()
+            placePoint(held.page, held.y, 0)
+        }
+    }
+    onWidthChanged: if (held) Qt.callLater(restorePlace)
+    onHeightChanged: if (held) Qt.callLater(restorePlace)
+    Timer {
+        id: holdTimer
+        interval: 700
+        onTriggered: {
+            view.restorePlace()
+            view.held = null
+        }
+    }
+
     function pointOnScreen(page, yPt) {
         const item = itemAtIndex(page)
         const y = item ? item.y + yPt * renderScale - contentY : NaN

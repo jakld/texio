@@ -97,6 +97,8 @@ rm -r ~/.config/texio ~/.cache/texio   # settings and preview cache
   the edit and sets only what follows. When you stop typing for 1.5 s, the exact pages of the
   project's own engine replace them; the line you are editing stays where it is. A badge shows
   which of the two you are looking at.
+- **Preview in its own window** — for a second screen: the button at the top right of the preview
+  (or Ctrl+Shift+P) moves it out and back. The next start keeps your choice.
 - **Exact preview** — sets only the chapter that was edited, from your *unsaved* buffers in a
   private cache directory, with the state (page number, counters, running heads, used
   acronyms, …) the last run had there; the rest of the document follows only if that state
@@ -144,6 +146,7 @@ rm -r ~/.config/texio ~/.cache/texio   # settings and preview cache
 | Save / save as / close tab | Ctrl+S / Ctrl+Shift+S / Ctrl+W |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Sidebar / problems panel / preview | Ctrl+Alt+S / Ctrl+J / Ctrl+Alt+P |
+| Preview in its own window and back | Ctrl+Shift+P |
 | Settings | Ctrl+, |
 
 ## Repository layout
@@ -243,6 +246,7 @@ texio path/to/project            # open a folder (or a file with its folder)
 TEXIO_SELFTEST=1 texio <copy-of-tests/fixtures/sample-project>   # scripted UI self-test
 TEXIO_SELFTEST=thesis texio <copy-of-tests/fixtures/thesis-project>   # biber, glossaries, PSTricks
 TEXIO_SELFTEST=realtime texio <copy-of-tests/fixtures/thesis-project>   # typing, then exact pages
+scripts/selftest-window.sh       # preview in a window of its own
 scripts/selftest-update.sh       # notice of a new version, with a local server as GitHub
 scripts/selftest-git.sh          # marks for changes, in a repository made for the test
 TEXIO_RT_ENGINE=$PWD/target/engine/texpresso-xetex cargo test -p texio-realtime -- --ignored

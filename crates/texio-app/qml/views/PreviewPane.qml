@@ -20,10 +20,13 @@ Item {
     property int latency: -1
     property real zoom: 1.0
     property bool fitToWidth: true
+    // The pane is in a window of its own.
+    property bool detached: false
     readonly property bool hasDocument: pages.length > 2
     readonly property var view: viewLoader.item
     readonly property real effectiveZoom: view ? view.renderScale : zoom
 
+    signal detachToggled()
     signal pageClicked(int page, real x, real y)
     // New pages are on screen.
     signal updated()
@@ -32,6 +35,12 @@ Item {
     signal visiblePagesChanged(int first, int last)
     // See PdfView.locateAnchor.
     property var locateAnchor: null
+
+    // Keeps the place in the document while the pane moves to another window.
+    function holdPlace() {
+        if (view)
+            view.holdPlace()
+    }
 
     function setZoom(z) {
         zoom = Math.min(4, Math.max(0.25, z))
@@ -147,6 +156,14 @@ Item {
                             color: Theme.accent
                         }
                     }
+                }
+                IconButton {
+                    Layout.leftMargin: Theme.space1
+                    iconName: root.detached ? "panel-right" : "open-window"
+                    size: Theme.controlSmall + 2
+                    toolTipText: root.detached ? qsTr("Back into the main window (Ctrl+Shift+P)")
+                                               : qsTr("Open in a window of its own (Ctrl+Shift+P)")
+                    onClicked: root.detachToggled()
                 }
             }
         }

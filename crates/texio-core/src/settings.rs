@@ -39,6 +39,8 @@ pub struct Settings {
     /// Idle time before that.
     pub exact_delay_ms: u64,
     pub engine: EngineChoice,
+    /// The preview has a window of its own.
+    pub preview_detached: bool,
     /// Ask GitHub once a day whether a newer version is out.
     pub check_updates: bool,
     /// When it last answered (seconds since 1970), and with which newer version.
@@ -64,6 +66,7 @@ impl Default for Settings {
             exact_pass: true,
             exact_delay_ms: 1500,
             engine: EngineChoice::Pdflatex,
+            preview_detached: false,
             check_updates: true,
             update_checked_at: 0,
             latest_version: None,

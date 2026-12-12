@@ -10,6 +10,7 @@ ApplicationWindow {
 
     property bool sidebarVisible: true
     property bool previewVisible: true
+    readonly property bool previewDetached: controller.previewDetached
     property bool bottomPanelVisible: true
     property bool forceQuit: false
     property string statusText: qsTr("Ready")
@@ -217,6 +218,8 @@ ApplicationWindow {
         }
         if (!window.previewVisible)
             window.previewVisible = true
+        if (window.previewDetached && !quiet)
+            previewWindow.raise()
         previewPane.showRect(rects[0], quiet)
         return true
     }
@@ -230,6 +233,62 @@ ApplicationWindow {
         }
         const loc = JSON.parse(json)
         window.openPathAt(loc.path, loc.line)
+        if (window.previewDetached) {
+            window.raise()
+            window.requestActivate()
+        }
+    }
+
+    // ── Preview in a window of its own ─────────────────────────────────────────
+    function setPreviewDetached(on) {
+        if (on === controller.previewDetached)
+            return
+        previewPane.holdPlace()
+        window.previewVisible = true
+        if (on)
+            previewWindow.place()
+        controller.previewDetached = on
+        controller.saveSettings()
+    }
+
+    ApplicationWindow {
+        id: previewWindow
+
+        property bool placed: false
+        property bool quitting: false
+
+        // On the other screen if there is one. (Under Wayland the desktop decides.)
+        function place() {
+            if (placed)
+                return
+            placed = true
+            const here = window.screen
+            const other = Qt.application.screens.find(s => s.virtualX !== here.virtualX || s.virtualY !== here.virtualY)
+            const target = other ?? here
+            height = Math.min(1000, Math.round(target.desktopAvailableHeight * 0.85))
+            if (other) {
+                x = other.virtualX + Math.round((other.width - width) / 2)
+                y = other.virtualY + Math.round((other.height - height) / 2)
+            }
+        }
+
+        transientParent: null // it does not stay above the main window or go away with it
+        visible: window.previewDetached && window.previewVisible && !quitting
+        width: 800
+        height: 900
+        minimumWidth: 420
+        minimumHeight: 320
+        title: (workspace.rootName.length > 0 ? workspace.rootName + " — " : "") + qsTr("Preview")
+        color: Theme.windowBackground
+        font: window.font
+        palette: window.palette
+        // closing it puts the preview back
+        onClosing: close => {
+            if (!quitting)
+                window.setPreviewDetached(false)
+        }
+
+        Component.onCompleted: if (window.previewDetached) place()
     }
 
     function openPathAt(path, line) {
@@ -253,7 +312,10 @@ ApplicationWindow {
             unsavedDialog.docId = -1
             unsavedDialog.text = qsTr("Some documents have unsaved changes. Save them before quitting?")
             unsavedDialog.open()
+            return
         }
+        // texio ends with its last window; the setting stays, so next time there are two again
+        previewWindow.quitting = true
     }
 
     // ── Dialogs ────────────────────────────────────────────────────────────────
@@ -486,22 +548,33 @@ ApplicationWindow {
                                 liveTimer.restart()
                         }
                     }
-                    PreviewPane {
-                        id: previewPane
-                        visible: window.previewVisible
-                        live: controller.livePreview
-                        busy: workspace.building || workspace.previewing
-                        latency: window.latencyRealtime === workspace.realtimeShown ? window.previewLatency : -1
-                        pages: workspace.pagesJson
-                        realtime: workspace.realtimeShown
-                        engineLabel: window.engineLabel
-                        locateAnchor: () => window.locateAnchor()
-                        onUpdated: window.previewUpdated()
-                        onDrawn: window.previewDrawn()
-                        onVisiblePagesChanged: (first, last) => workspace.setVisiblePages(first, last)
-                        onPageClicked: (page, x, y) => window.syncFromPdf(page, x, y)
+                    // Where the preview is, unless it has a window of its own.
+                    Item {
+                        id: previewDock
+                        visible: window.previewVisible && !window.previewDetached
                         SplitView.preferredWidth: Math.round(mainSplit.width * 0.42)
                         SplitView.minimumWidth: 280
+
+                        PreviewPane {
+                            id: previewPane
+                            parent: window.previewDetached ? previewWindow.contentItem : previewDock
+                            anchors.fill: parent
+                            anchors.margins: window.previewDetached ? Theme.paneGap : 0
+                            anchors.topMargin: 0
+                            detached: window.previewDetached
+                            onDetachToggled: window.setPreviewDetached(!window.previewDetached)
+                            live: controller.livePreview
+                            busy: workspace.building || workspace.previewing
+                            latency: window.latencyRealtime === workspace.realtimeShown ? window.previewLatency : -1
+                            pages: workspace.pagesJson
+                            realtime: workspace.realtimeShown
+                            engineLabel: window.engineLabel
+                            locateAnchor: () => window.locateAnchor()
+                            onUpdated: window.previewUpdated()
+                            onDrawn: window.previewDrawn()
+                            onVisiblePagesChanged: (first, last) => workspace.setVisiblePages(first, last)
+                            onPageClicked: (page, x, y) => window.syncFromPdf(page, x, y)
+                        }
                     }
                 }
 
@@ -628,12 +701,18 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+H"; onActivated: editorPane.openFind(true) }
     Shortcut { sequence: "Ctrl+Tab"; onActivated: window.cycleTab(1) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: window.cycleTab(-1) }
-    Shortcut { sequence: "Ctrl+B"; onActivated: window.build() }
+    // (these work in the window of the preview too)
+    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: window.build() }
+    Shortcut {
+        sequence: "Ctrl+Shift+P"
+        context: Qt.ApplicationShortcut
+        onActivated: window.setPreviewDetached(!window.previewDetached)
+    }
     Shortcut { sequences: ["Ctrl+,", StandardKey.Preferences]; onActivated: settingsDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+B"; enabled: workspace.building; onActivated: workspace.cancelBuild() }
     Shortcut { sequence: "Ctrl+Alt+S"; onActivated: window.sidebarVisible = !window.sidebarVisible }
     Shortcut { sequence: "Ctrl+J"; onActivated: window.bottomPanelVisible = !window.bottomPanelVisible }
-    Shortcut { sequence: "Ctrl+Alt+P"; onActivated: window.previewVisible = !window.previewVisible }
+    Shortcut { sequence: "Ctrl+Alt+P"; context: Qt.ApplicationShortcut; onActivated: window.previewVisible = !window.previewVisible }
     Shortcut {
         sequence: "Ctrl+Alt+J"
         enabled: editorPane.currentEditor !== null

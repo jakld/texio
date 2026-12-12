@@ -33,6 +33,11 @@ QtObject {
             next()
             return
         }
+        if (suite.startsWith("window")) {
+            steps = windowSteps(suite)
+            next()
+            return
+        }
         if (suite.startsWith("update")) {
             steps = updateSteps(suite)
             next()
@@ -517,6 +522,12 @@ QtObject {
     function next() {
         if (index >= steps.length) {
             console.log(failures === 0 ? "SELFTEST OK" : "SELFTEST FAILED (" + failures + ")")
+            if (controller.selfTestSuite.startsWith("window")) {
+                // like the user would: texio must end although there are two windows
+                window.forceQuit = true
+                window.close()
+                return
+            }
             if (controller.screenshotPath.length > 0)
                 window.saveScreenshot(failures === 0 ? 0 : 1)
             else
@@ -539,6 +550,102 @@ QtObject {
             timer.interval = Math.max(1, result)
         }
         timer.start()
+    }
+
+    // ── Preview in a window of its own (run by scripts/selftest-window.sh) ──
+    function windowSteps(suite) {
+        // what is at the top of the preview, as a page number with fraction
+        const place = () => {
+            const v = previewPane.view
+            const item = v.itemAtIndex(v.firstVisible)
+            return v.firstVisible + (v.contentY - item.y) / item.height
+        }
+        const near = (a, b) => Math.abs(a - b) < 0.03
+        const inWindow = w => previewPane.Window.window === w
+        if (suite === "window:restore")
+            return [
+                () => ({ until: () => workspace.rootPath.length > 0 && previewPane.view !== null && previewPane.view.pageCount > 0, timeout: 60000 }),
+                () => {
+                    check("the preview opens in its window again", previewWindow.visible && inWindow(previewWindow) && !previewDock.visible)
+                    check("pages are shown there", previewPane.view.width > 300, String(previewPane.view.width))
+                }
+            ]
+        let view, before, editorWidth, serial
+        return [
+            () => ({ until: () => workspace.rootPath.length > 0 }),
+            () => {
+                window.build()
+                return { until: () => !workspace.building && previewPane.view && previewPane.view.pageCount > 4, timeout: 90000 }
+            },
+            () => {
+                view = previewPane.view
+                check("preview starts in the main window", inWindow(window) && !previewWindow.visible)
+                view.placePoint(2, 300, 0)
+                return 800
+            },
+            () => {
+                before = place()
+                editorWidth = editorPane.width
+                window.setPreviewDetached(true)
+                return 1500
+            },
+            () => {
+                check("preview has its own window", previewWindow.visible && inWindow(previewWindow))
+                const screens = Qt.application.screens
+                if (screens.length > 1 && Qt.platform.pluginName !== "wayland")
+                    check("it opens on the other screen", previewWindow.x >= screens[1].virtualX
+                          && previewWindow.x + previewWindow.width <= screens[1].virtualX + screens[1].width, String(previewWindow.x))
+                check("it is independent of the main window", previewWindow.transientParent === null)
+                check("the editor gets the room", editorPane.width > editorWidth + 250, editorWidth + " → " + editorPane.width)
+                check("the view is still the same", previewPane.view === view)
+                check("the place in the document is kept", near(place(), before), before + " → " + place())
+                shot("main")
+                shotOf(previewWindow, "window")
+                serial = workspace.pdfSerial
+                workspace.openFile(workspace.rootPath + "/docs/chapters/figures.tex")
+                return 400
+            },
+            () => {
+                editor().goToLine(2, 1)
+                editor().textEdit.insert(editor().textEdit.cursorPosition, "Fenster ")
+                return { until: () => workspace.pdfSerial > serial, timeout: 60000 }
+            },
+            () => {
+                check("edits arrive in the window", workspace.pdfSerial > serial)
+                return 500
+            },
+            () => {
+                check("forward search works", window.syncToPdf(window.currentPath, 2, false))
+                return 300
+            },
+            () => {
+                const r = JSON.parse(workspace.forwardSearch(window.currentPath, 2))[0]
+                workspace.openFile(workspace.mainFile)
+                previewPane.pageClicked(r.page, r.x + 5, r.y + r.height / 2)
+                check("inverse search works", window.currentPath.endsWith("figures.tex"), window.currentPath)
+                window.previewVisible = false
+                check("hiding the preview hides its window", !previewWindow.visible && !previewDock.visible)
+                window.previewVisible = true
+                return 800
+            },
+            () => {
+                check("and shows it again", previewWindow.visible && inWindow(previewWindow))
+                view.placePoint(3, 200, 0)
+                return 500
+            },
+            () => {
+                before = place()
+                previewWindow.close()
+                return 1500
+            },
+            () => {
+                check("closing the window puts the preview back", inWindow(window) && previewDock.visible && !previewWindow.visible)
+                check("the place is kept there too", near(place(), before), before + " → " + place())
+                shot("docked")
+                window.setPreviewDetached(true)
+                return 800
+            }
+        ]
     }
 
     // ── Notice of a new version (run by scripts/selftest-update.sh) ──
@@ -649,10 +756,11 @@ QtObject {
     }
 
     // Extra screenshot next to TEXIO_SCREENSHOT (out.png → out-<name>.png).
-    function shot(name) {
+    function shot(name) { shotOf(window, name) }
+    function shotOf(which, name) {
         const path = controller.screenshotPath
         if (path.length > 0)
-            grabber.grab(window, path.replace(/\.png$/, "-" + name + ".png"))
+            grabber.grab(which, path.replace(/\.png$/, "-" + name + ".png"))
     }
 
     property int serialBefore: 0
