@@ -1,9 +1,7 @@
 A preview release of texio, a LaTeX editor with a preview that follows you while you type.
 
-**New in 0.1.2:** texio mentions a new version in the status bar. It asks GitHub at most once a day,
-and you can switch that off in the settings. The README explains how to
-[set the AppImage up as an app](https://github.com/jakld/texio#set-it-up-as-an-app-on-ubuntu-or-debian)
-on Ubuntu and Debian.
+**New in 0.1.3:** the preview can have a window of its own, for a second screen. The button at the top
+right of the preview, or Ctrl+Shift+P, moves it out and back.
 
 - **Real-time preview** (Linux): every keystroke is on the page within about 0.15 s, also in long
   documents. When you pause, the exact pages of your own TeX engine take over.

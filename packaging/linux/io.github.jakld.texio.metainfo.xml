@@ -22,6 +22,7 @@
       <li>SyncTeX forward and inverse search</li>
       <li>Completion for commands, environments, labels and citations</li>
       <li>Project tree, document outline across included files, find and replace</li>
+      <li>Preview in a window of its own, for a second screen</li>
       <li>Marks for lines and files changed since the last git commit</li>
       <li>Light and dark appearance</li>
     </ul>
@@ -59,6 +60,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.3" date="2026-12-12">
+      <description>
+        <p>The preview can have a window of its own, for a second screen.</p>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-12">
       <description>
         <p>A notice in the status bar when a new version is out.</p>
