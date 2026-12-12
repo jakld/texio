@@ -50,5 +50,6 @@ tomorrow
 kill "$server"; wait "$server" 2>/dev/null || true
 run update:quiet 4 "without a network nothing happens"
 grep -q "^update_checked_at = 1$" "$settings" || { echo "FAIL being offline counted as an answer"; exit 1; }
-if grep -viE "^qml: (PASS|SELFTEST OK)|QThreadStorage" "$work/out"; then echo "FAIL offline start printed something"; exit 1; fi
+# (desktop libraries may have something to say; texio and Qt's network code may not)
+if grep -E "^(qml|texio|qt\.network)" "$work/out" | grep -vE "^qml: (PASS|SELFTEST OK)"; then echo "FAIL offline start printed something"; exit 1; fi
 echo "update self-tests OK"

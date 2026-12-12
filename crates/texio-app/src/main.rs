@@ -45,6 +45,10 @@ fn main() {
     }
 
     if let Some(app) = app.as_mut() {
-        std::process::exit(app.exec());
+        let code = app.exec();
+        // Takes the window down first: its render thread may still be drawing, and crashes when
+        // the process goes away under it.
+        drop(engine);
+        std::process::exit(code);
     }
 }
