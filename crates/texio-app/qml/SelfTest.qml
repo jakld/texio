@@ -33,6 +33,11 @@ QtObject {
             next()
             return
         }
+        if (suite.startsWith("update")) {
+            steps = updateSteps(suite)
+            next()
+            return
+        }
         if (suite === "git") {
             steps = gitSteps()
             next()
@@ -534,6 +539,39 @@ QtObject {
             timer.interval = Math.max(1, result)
         }
         timer.start()
+    }
+
+    // ── Notice of a new version (run by scripts/selftest-update.sh) ──
+    function updateSteps(suite) {
+        const quiet = [
+            () => 4500, // the question is asked after 3 s
+            () => check("no notice", controller.availableUpdate === "", controller.availableUpdate)
+        ]
+        if (suite === "update:quiet")
+            return quiet
+        return [
+            () => {
+                check("check is on by default", controller.checkUpdates)
+                return { until: () => controller.availableUpdate.length > 0 }
+            },
+            () => {
+                check("newer version is announced", controller.availableUpdate === "99.1.0", controller.availableUpdate)
+                check("notice leads to the release", controller.releasePage().endsWith("/jakld/texio/releases/tag/v99.1.0"),
+                      controller.releasePage())
+                return 200
+            },
+            () => {
+                shot("update")
+                controller.checkUpdates = false
+                check("switching it off hides the notice", controller.availableUpdate === "")
+                controller.checkUpdates = true
+                check("switching it on brings it back", controller.availableUpdate === "99.1.0")
+                if (suite === "update:dismiss") {
+                    controller.dismissUpdate()
+                    check("dismissed notice is gone", controller.availableUpdate === "")
+                }
+            }
+        ]
     }
 
     // ── Marks for changes since the last commit (run by scripts/selftest-git.sh) ──

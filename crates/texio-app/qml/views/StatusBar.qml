@@ -11,6 +11,11 @@ Item {
     property string engineLabel: ""
     property string statusText: ""
     property color statusColor: Theme.success
+    // A newer version of texio, or ""
+    property string availableUpdate: ""
+
+    signal updateOpened()
+    signal updateDismissed()
 
     implicitHeight: Theme.statusBarHeight
 
@@ -27,6 +32,11 @@ Item {
             color: Theme.textSecondary
         }
         Item { Layout.fillWidth: true }
+        UpdateNotice {
+            version: root.availableUpdate
+            onOpened: root.updateOpened()
+            onDismissed: root.updateDismissed()
+        }
         UiText {
             text: root.engineLabel
             font.pixelSize: Theme.sizeSubheadline

@@ -23,6 +23,7 @@ const QML_FILES: &[&str] = &[
     "qml/controls/TextToggle.qml",
     "qml/controls/ContextMenu.qml",
     "qml/views/Toolbar.qml",
+    "qml/views/UpdateNotice.qml",
     "qml/views/Sidebar.qml",
     "qml/views/EditorPane.qml",
     "qml/views/EditorView.qml",

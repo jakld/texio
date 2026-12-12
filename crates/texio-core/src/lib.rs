@@ -10,6 +10,7 @@ pub mod paths;
 pub mod project;
 pub mod settings;
 pub mod tree;
+pub mod update;
 
 pub use document::Document;
 pub use settings::Settings;

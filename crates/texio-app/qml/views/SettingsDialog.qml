@@ -166,6 +166,17 @@ Popup {
                             }
                         }
                     }
+                    Row {
+                        title: qsTr("Check for updates")
+                        detail: qsTr("Ask GitHub once a day whether a new version is out.")
+                        ToggleSwitch {
+                            checked: root.controller.checkUpdates
+                            onToggled: {
+                                root.controller.checkUpdates = checked
+                                root.save()
+                            }
+                        }
+                    }
                 }
 
                 SectionTitle { text: qsTr("Editor") }

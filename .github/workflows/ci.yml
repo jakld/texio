@@ -94,6 +94,9 @@ jobs:
       - name: UI self-test of the git marks
         shell: bash
         run: scripts/selftest-git.sh "target/release/texio${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - name: UI self-test of the update notice
+        if: runner.os == 'Linux'
+        run: scripts/selftest-update.sh target/release/texio
       - name: Bundle Qt (Windows)
         if: runner.os == 'Windows'
         shell: bash

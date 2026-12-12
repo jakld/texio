@@ -30,6 +30,10 @@ pub mod qobject {
         /// … and replace it with an exact build when typing stops for `exactDelayMs`.
         #[qproperty(bool, exact_pass, cxx_name = "exactPass")]
         #[qproperty(i32, exact_delay_ms, cxx_name = "exactDelayMs")]
+        /// Look for new versions (see update_ops.rs).
+        #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
+        /// A newer version to tell the user about, or "".
+        #[qproperty(QString, available_update, cxx_name = "availableUpdate")]
         /// Dev aid: when set (env `TEXIO_SCREENSHOT`), QML saves a window capture there and quits.
         #[qproperty(QString, screenshot_path, cxx_name = "screenshotPath")]
         /// Dev aid: env `TEXIO_SELFTEST=1` runs the scripted UI self-test and exits.
@@ -54,6 +58,27 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "realtimeAvailable"]
         fn realtime_available(self: &AppController) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "updateUrl"]
+        fn update_url(self: &AppController) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "updateAnswered"]
+        fn update_answered(self: Pin<&mut AppController>, body: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "dismissUpdate"]
+        fn dismiss_update(self: Pin<&mut AppController>);
+
+        #[qinvokable]
+        #[cxx_name = "refreshUpdate"]
+        fn refresh_update(self: Pin<&mut AppController>);
+
+        /// The page of the release that is announced.
+        #[qinvokable]
+        #[cxx_name = "releasePage"]
+        fn release_page(self: &AppController) -> QString;
     }
 }
 
@@ -68,14 +93,16 @@ pub struct AppControllerRust {
     realtime: bool,
     exact_pass: bool,
     exact_delay_ms: i32,
+    check_updates: bool,
+    available_update: QString,
     screenshot_path: QString,
     startup_path: QString,
     self_test: bool,
     self_test_suite: QString,
-    settings: Settings,
+    pub(crate) settings: Settings,
 }
 
-fn settings_path() -> Option<PathBuf> {
+pub(crate) fn settings_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("texio").join("settings.toml"))
 }
 
@@ -122,6 +149,8 @@ impl Default for AppControllerRust {
             realtime: settings.realtime,
             exact_pass: settings.exact_pass,
             exact_delay_ms: settings.exact_delay_ms.min(10_000) as i32,
+            check_updates: settings.check_updates,
+            available_update: crate::update_ops::to_announce(&settings),
             screenshot_path: QString::from(
                 std::env::var("TEXIO_SCREENSHOT")
                     .unwrap_or_default()
@@ -181,6 +210,7 @@ impl qobject::AppController {
             realtime: *self.realtime(),
             exact_pass: *self.exact_pass(),
             exact_delay_ms: (*self.exact_delay_ms()).clamp(300, 10_000) as u64,
+            check_updates: *self.check_updates(),
             ..on_disk
         };
         match settings.save(&path) {

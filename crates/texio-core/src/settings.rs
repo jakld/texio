@@ -39,6 +39,13 @@ pub struct Settings {
     /// Idle time before that.
     pub exact_delay_ms: u64,
     pub engine: EngineChoice,
+    /// Ask GitHub once a day whether a newer version is out.
+    pub check_updates: bool,
+    /// When it last answered (seconds since 1970), and with which newer version.
+    pub update_checked_at: u64,
+    pub latest_version: Option<String>,
+    /// The version the user does not want to hear about again.
+    pub dismissed_version: Option<String>,
     /// Folder that was open when texio was last closed.
     pub last_folder: Option<std::path::PathBuf>,
     /// Main file chosen by hand per project folder (folder path → main file path).
@@ -57,6 +64,10 @@ impl Default for Settings {
             exact_pass: true,
             exact_delay_ms: 1500,
             engine: EngineChoice::Pdflatex,
+            check_updates: true,
+            update_checked_at: 0,
+            latest_version: None,
+            dismissed_version: None,
             last_folder: None,
             main_files: Default::default(),
         }

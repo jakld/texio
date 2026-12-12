@@ -32,6 +32,63 @@ The [latest release](https://github.com/jakld/texio/releases/latest) has
 Both need a TeX distribution: TeX Live or MiKTeX with `latexmk`, or Tectonic. Or
 [build it from source](#building).
 
+### Set it up as an app on Ubuntu or Debian
+
+The AppImage runs on Ubuntu 22.04 and Debian 12 or newer. These steps put texio into the
+application menu, so you never need the terminal to start it. Copy the blocks into a terminal once.
+
+**1. What it needs** — a TeX distribution, and FUSE to open AppImages (most desktops have it):
+
+```bash
+sudo apt install fuse3 desktop-file-utils latexmk biber ghostscript lmodern \
+  texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended \
+  texlive-xetex texlive-luatex texlive-bibtex-extra texlive-science texlive-pstricks
+```
+
+For languages other than English add their package, for example `texlive-lang-german`. If you
+would rather have everything (several GB), install `texlive-full` instead.
+
+**2. Install texio** — after downloading `texio-x86_64.AppImage` to `~/Downloads`
+(in a localized system the folder may have another name):
+
+```bash
+install -D -m 755 ~/Downloads/texio-x86_64.AppImage ~/.local/bin/texio
+```
+
+**3. Menu entry and icon** — both are inside the AppImage:
+
+```bash
+cd "$(mktemp -d)"
+~/.local/bin/texio --appimage-extract 'usr/share/*' > /dev/null
+mkdir -p ~/.local/share/applications ~/.local/share/icons
+cp -r squashfs-root/usr/share/icons/hicolor ~/.local/share/icons/
+sed "s|^Exec=texio|Exec=$HOME/.local/bin/texio|" \
+  squashfs-root/usr/share/applications/io.github.jakld.texio.desktop \
+  > ~/.local/share/applications/io.github.jakld.texio.desktop
+update-desktop-database ~/.local/share/applications
+cd ~
+```
+
+texio is now in the application menu: press the Super key and type “texio”. Right-click the icon
+to pin it to the dock. If it does not show up at once, log out and in again.
+
+**4. Open `.tex` files with a double-click** (optional):
+
+```bash
+xdg-mime default io.github.jakld.texio.desktop text/x-tex
+```
+
+**Update** — texio tells you in the status bar when a new version is out. Download it, close texio
+and repeat step 2; the menu entry stays.
+
+**Remove**:
+
+```bash
+rm ~/.local/bin/texio ~/.local/share/applications/io.github.jakld.texio.desktop
+rm ~/.local/share/icons/hicolor/*/apps/io.github.jakld.texio.png
+rm -r ~/.config/texio ~/.cache/texio   # settings and preview cache
+```
+
 ## Features
 
 - **Real-time preview** (Linux) — every keystroke is on the page within about 0.15 s,
@@ -69,6 +126,9 @@ Both need a TeX distribution: TeX Live or MiKTeX with `latexmk`, or Tectonic. Or
 - **Design** — spacing and typography follow the macOS Human Interface Guidelines. Buttons and
   fields are pills, panes are rounded cards; soft shadows and tone separate them, not lines.
   Surfaces are solid (no translucency, no blur, no glass effects). Light and dark appearance.
+- **Update notice** — once a day texio asks GitHub for the latest release and mentions a newer one
+  in the status bar; a click opens its page. Nothing about you or your documents is sent, nothing
+  is installed by itself, and the check can be switched off in the settings.
 - **Linux and Windows** — native on both, with the title bar of the system.
 
 ### Keyboard shortcuts
@@ -183,6 +243,7 @@ texio path/to/project            # open a folder (or a file with its folder)
 TEXIO_SELFTEST=1 texio <copy-of-tests/fixtures/sample-project>   # scripted UI self-test
 TEXIO_SELFTEST=thesis texio <copy-of-tests/fixtures/thesis-project>   # biber, glossaries, PSTricks
 TEXIO_SELFTEST=realtime texio <copy-of-tests/fixtures/thesis-project>   # typing, then exact pages
+scripts/selftest-update.sh       # notice of a new version, with a local server as GitHub
 scripts/selftest-git.sh          # marks for changes, in a repository made for the test
 TEXIO_RT_ENGINE=$PWD/target/engine/texpresso-xetex cargo test -p texio-realtime -- --ignored
 TEXIO_BENCH_MAIN=/path/root.tex cargo test -p texio-build --release bench_ -- --ignored --nocapture

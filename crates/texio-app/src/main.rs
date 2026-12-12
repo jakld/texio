@@ -8,6 +8,7 @@ mod highlight_bridge;
 mod realtime;
 mod realtime_ops;
 mod sync_ops;
+mod update_ops;
 mod workspace;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};

@@ -72,6 +72,32 @@ ApplicationWindow {
         function onLivePreviewChanged() { window.configureRealtime() }
         function onRealtimeChanged() { window.configureRealtime() }
         function onExactPassChanged() { window.configureRealtime() }
+        function onCheckUpdatesChanged() {
+            controller.refreshUpdate()
+            window.checkForUpdate()
+        }
+    }
+
+    // Asks GitHub for the latest release, at most once a day. Without a network nothing happens.
+    function checkForUpdate() {
+        const url = controller.updateUrl()
+        if (url.length === 0)
+            return
+        const request = new XMLHttpRequest()
+        request.onreadystatechange = () => {
+            if (request.readyState === XMLHttpRequest.DONE && request.status > 0)
+                controller.updateAnswered(request.status === 200 ? request.responseText : "")
+        }
+        request.open("GET", url)
+        request.setRequestHeader("Accept", "application/vnd.github+json")
+        request.setRequestHeader("Accept-Language", "en") // not the language of the system
+        request.send()
+    }
+    // Not while the window is still being set up.
+    Timer {
+        running: true
+        interval: 3000
+        onTriggered: window.checkForUpdate()
     }
 
     Component.onCompleted: {
@@ -499,6 +525,9 @@ ApplicationWindow {
             engineLabel: window.engineLabel
             statusText: window.statusText
             statusColor: window.buildStateColor(workspace.buildState)
+            availableUpdate: controller.availableUpdate
+            onUpdateOpened: Qt.openUrlExternally(controller.releasePage())
+            onUpdateDismissed: controller.dismissUpdate()
         }
     }
 
