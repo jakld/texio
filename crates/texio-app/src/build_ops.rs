@@ -358,11 +358,15 @@ impl qobject::Workspace {
                     let errors = counts(&out.diagnostics).0;
                     self.as_mut().show_exact(runs, job.edits, errors, true);
                 }
-                // references, citations and contents for the real-time engine
-                self.rescan_realtime();
+                self.as_mut().exact_run_ended(true);
             }
             JobResult::Live(p) if p.cancelled && p.region_passes + p.whole_passes == 0 => {}
-            JobResult::Live(p) => self.as_mut().apply_live(&job.project_dir, &p, job.edits),
+            JobResult::Live(p) => {
+                self.as_mut().apply_live(&job.project_dir, &p, job.edits);
+                if p.whole_passes > 0 && !p.failed {
+                    self.as_mut().exact_run_ended(false);
+                }
+            }
         }
         if let Some(next) = pending {
             self.start_job(next);

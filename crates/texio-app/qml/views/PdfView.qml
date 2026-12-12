@@ -38,6 +38,21 @@ ListView {
     // NaN if it was not visible) just before the last update.
     property var anchor: null
     property real anchorY: NaN
+    // Returns where the anchor is in the new pages (or null). If its page number has changed,
+    // the pages move along with it, so no slot shows its old picture on a different page.
+    property var locateAnchor: null
+
+    // Pictures being drawn; `drawn` follows `updated` once there are none.
+    property int drawing: 0
+    property bool drawnDue: false
+    signal drawn()
+
+    function checkDrawn() {
+        if (drawing === 0 && drawnDue) {
+            drawnDue = false
+            drawn()
+        }
+    }
 
     // Pages on screen.
     readonly property int firstVisible: Math.max(0, indexAt(contentX + width / 2, contentY + pageGap))
@@ -154,7 +169,19 @@ ListView {
         if (widest > 0)
             maxPageWidthPt = widest
         anchorY = anchor ? pointOnScreen(anchor.page, anchor.y) : NaN
+        const moved = !isNaN(anchorY) && locateAnchor ? locateAnchor() : null
+        if (moved) {
+            const shift = moved.page - anchor.page
+            if (shift > 0) {
+                for (let i = 0; i < shift; i++)
+                    pageModel.insert(0, next[i])
+            } else if (shift < 0) {
+                pageModel.remove(0, -shift)
+            }
+        }
         show(next)
+        if (moved)
+            placePoint(moved.page, moved.y, anchorY)
         spare = spare.filter(src => documents[src] && !used.has(src))
         for (const src of Object.keys(documents)) {
             if (!used.has(src) && spare.indexOf(src) < 0)
@@ -165,7 +192,9 @@ ListView {
             documents[src].destroy()
             delete documents[src]
         }
+        drawnDue = true
         updated()
+        Qt.callLater(checkDrawn)
     }
 
     // Changes the model only where pages differ, so the rest of the view stays untouched.
@@ -252,6 +281,18 @@ ListView {
                 anchors.margins: Theme.hairline
                 document: view.openDocument(slot.src)
                 currentFrame: slot.frame
+                property bool busy: false
+                function setBusy(on) {
+                    if (on !== busy) {
+                        busy = on
+                        view.drawing += on ? 1 : -1
+                        if (!on)
+                            Qt.callLater(view.checkDrawn)
+                    }
+                }
+                onStatusChanged: setBusy(status === Image.Loading)
+                Component.onCompleted: setBusy(status === Image.Loading)
+                Component.onDestruction: setBusy(false)
                 asynchronous: true
                 cache: false
                 retainWhileLoading: true

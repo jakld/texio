@@ -41,6 +41,16 @@ pub const HOOK: &str = r"\makeatletter
 \def\texio@sizes{\tiny\scriptsize\footnotesize\small\normalsize\large\Large\LARGE\huge\Huge}
 \def\texio@size#1{\ifx#1\relax\else
   \ifx#1\@currsize\texio@put{\string#1}\fi\expandafter\texio@size\fi}
+\def\texio@lstset#1#2{\texio@lstadd{#1}\expandafter\gdef\csname lstno@#1\endcsname{#2}}
+\gdef\texio@lsts{}
+\def\texio@lstadd#1{\expandafter\ifx\csname texio@lst@#1\endcsname\relax
+    \expandafter\gdef\csname texio@lst@#1\endcsname{}%
+    \g@addto@macro\texio@lsts{\texio@lst{#1}}%
+  \fi}
+\def\texio@lstname{%
+  \edef\texio@g{\ifx\lst@intname\@empty\space\else\lst@intname\fi}%
+  \expandafter\texio@lstadd\expandafter{\texio@g}}
+\def\texio@lst#1{\texio@put{\string\texio@lstset{#1}{\csname lstno@#1\endcsname}}}
 \def\texioarmstop{\xdef\texio@armed{\CurrentFilePath|\CurrentFile|\the\inputlineno}}
 \def\texio@ckpt{%
   \ifnum\currentgrouplevel=\z@\ifvmode
@@ -91,6 +101,7 @@ pub const HOOK: &str = r"\makeatletter
     \ifdefined\forallglsentries
       \forallglsentries{\texio@g}{\ifglsused{\texio@g}{\texio@put{\string\glsunset{\texio@g}}}{}}%
     \fi
+    \texio@lsts
     \texio@put{end}%
     \ifx\texio@armed\relax\else
       \edef\texio@here{\CurrentFilePath|\CurrentFile|\the\inputlineno}%
@@ -103,6 +114,7 @@ pub const HOOK: &str = r"\makeatletter
 \AddToHook{begindocument/end}{%
   \if@twocolumn\let\texio@tc\@ne\else\let\texio@tc\@empty\fi
   \let\texio@color\current@color
+  \ifdefined\lst@SaveFirstNumber\g@addto@macro\lst@SaveFirstNumber{\texio@lstname}\fi
   \let\texio@clearpage\clearpage
   \protected\def\clearpage{\texio@clearpage\texio@ckpt}}
 \fi

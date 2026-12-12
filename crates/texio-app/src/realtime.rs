@@ -2,6 +2,9 @@
 //! whether they or the exact pages are on screen. The engine itself runs in `texio-realtime`
 //! on a thread of its own; this module also starts it and passes messages back and forth.
 
+// Where there is no engine, most of this is never used.
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -74,13 +77,10 @@ impl RtDoc {
                     .iter()
                     .filter(|d| d.severity == Severity::Error)
                     .count();
-                self.aborted = [
-                    "Emergency stop",
-                    "That makes 100 errors",
-                    "Fatal error occurred",
-                ]
-                .iter()
-                .any(|s| log.contains(s));
+                // (the engine does not stop after 100 errors)
+                self.aborted = ["Emergency stop", "Fatal error occurred"]
+                    .iter()
+                    .any(|s| log.contains(s));
             }
             RtEvent::Finished(complete) => {
                 if !complete {
@@ -154,7 +154,7 @@ impl Chooser {
 
 #[cfg(unix)]
 mod engine {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::sync::mpsc::{Receiver, RecvTimeoutError};
     use std::sync::{Arc, Weak};
     use std::time::Duration;
@@ -186,7 +186,8 @@ mod engine {
         let started = Session::with_options(Options {
             main,
             project_dir: &dir,
-            seed_dir: None,
+            // references, citations and contents as the exact preview knows them
+            seed_dir: Some(&cache.join("seeds")),
             cache_dir: &cache.join("realtime"),
             engine: None,
             image_redirect: Some(Arc::new(move |path: &Path| {
@@ -215,7 +216,7 @@ mod engine {
     fn follow(
         events: &Receiver<Event>,
         session: &Weak<Session>,
-        dir: &PathBuf,
+        dir: &Path,
         send: impl Fn(Vec<RtEvent>),
     ) {
         let mut synctex_due = false;
@@ -344,7 +345,7 @@ mod tests {
         let mut d = RtDoc::default();
         d.apply(RtEvent::Count(1));
         d.apply(RtEvent::Page(0, page(0)));
-        d.apply(log(100, "That makes 100 errors"));
+        d.apply(log(1, "! Emergency stop."));
         d.apply(RtEvent::Finished(true));
         assert!(!d.ready);
     }

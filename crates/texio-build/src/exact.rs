@@ -1034,6 +1034,8 @@ mod tests {
     /// depend on what came before a region.
     const REPORT: &str = r"\documentclass[a5paper,twoside]{report}
 \usepackage{lipsum}
+\usepackage{listings}
+\lstset{numbers=left}
 \pagestyle{headings}
 \begin{document}
 \pagenumbering{roman}
@@ -1045,12 +1047,19 @@ mod tests {
 \chapter{Two}\label{two}
 \lipsum[1-6]
 \begin{equation}a=b\label{eq}\end{equation}
+\begin{lstlisting}[name=code]
+first
+second
+\end{lstlisting}
 \large
 \chapter{Three}
 The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
 \appendix
 \chapter{Four}
 \product{} \lipsum[2-5]
+\begin{lstlisting}[name=code]
+third
+\end{lstlisting}
 \end{document}
 ";
 
@@ -1179,7 +1188,7 @@ The \product{} of chapter~\ref{two}, see \ref{eq}. \lipsum[1-9]
             .find(|d| d.severity == Severity::Error)
             .expect("error reported");
         assert_eq!(err.file.as_deref(), Some(main.as_path()));
-        assert_eq!(err.line, Some(12));
+        assert_eq!(err.line, Some(14));
         // unchanged text with an error is not set again
         let again = doc.update(&s, &ctl, &mut |_| {});
         assert_eq!((again.region_passes, again.whole_passes), (0, 0));

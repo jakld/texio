@@ -23,6 +23,8 @@ pub struct RealtimeState {
     /// Events of earlier sessions are dropped.
     generation: u64,
     complained: bool,
+    /// The references of an exact run of the whole document have been passed on.
+    referenced: bool,
     pub(crate) doc: RtDoc,
     pub(crate) chooser: Chooser,
 }
@@ -59,6 +61,7 @@ impl qobject::Workspace {
             rt.generation += 1;
             rt.session = None;
             rt.complained = false;
+            rt.referenced = false;
             rt.doc = RtDoc::default();
             rt.generation
         };
@@ -152,9 +155,15 @@ impl qobject::Workspace {
         self.rust().realtime.send(RtCommand::Close(path));
     }
 
-    /// Files have changed on disk.
-    pub(crate) fn rescan_realtime(&self) {
-        self.rust().realtime.send(RtCommand::Rescan);
+    /// An exact run of the whole document has ended: there may be new references, citations
+    /// and contents. The engine has to start over for them, so later live builds (`full` is
+    /// false) do not interrupt it again; the exact pages that follow have them right.
+    pub(crate) fn exact_run_ended(mut self: Pin<&mut Self>, full: bool) {
+        let mut rust = self.as_mut().rust_mut();
+        if full || !rust.realtime.referenced {
+            rust.realtime.referenced = true;
+            rust.realtime.send(RtCommand::Rescan);
+        }
     }
 
     /// Pages on screen; they are set first.

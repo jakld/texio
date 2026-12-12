@@ -26,7 +26,11 @@ Rectangle {
     signal pageClicked(int page, real x, real y)
     // New pages are on screen.
     signal updated()
+    // … and drawn.
+    signal drawn()
     signal visiblePagesChanged(int first, int last)
+    // See PdfView.locateAnchor.
+    property var locateAnchor: null
 
     function setZoom(z) {
         zoom = Math.min(4, Math.max(0.25, z))
@@ -164,6 +168,8 @@ Rectangle {
                 onLoaded: {
                     item.pages = Qt.binding(() => root.pages)
                     item.updated.connect(root.updated)
+                    item.drawn.connect(root.drawn)
+                    item.locateAnchor = Qt.binding(() => root.locateAnchor)
                     const report = () => root.visiblePagesChanged(item.firstVisible, item.lastVisible)
                     item.firstVisibleChanged.connect(report)
                     item.lastVisibleChanged.connect(report)

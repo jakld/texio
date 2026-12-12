@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds texio-x86_64.AppImage with linuxdeploy and its Qt plugin.
-# Needs: a release build (QMAKE set), and linuxdeploy-x86_64.AppImage plus
+# Needs: a release build (QMAKE set), the real-time engine (scripts/build-engine.sh), and linuxdeploy-x86_64.AppImage plus
 # linuxdeploy-plugin-qt-x86_64.AppImage on PATH or in $TOOLS (the release workflow
 # downloads them). Run from the repository root.
 set -euo pipefail
@@ -12,6 +12,9 @@ export PATH="$TOOLS:$PATH"
 
 rm -rf "$APPDIR"
 install -Dm755 target/release/texio "$APPDIR/usr/bin/texio"
+# texio looks for the engine next to itself; linuxdeploy adds the libraries it needs.
+install -Dm755 target/engine/texpresso-xetex "$APPDIR/usr/bin/texpresso-xetex"
+install -Dm644 target/engine/LICENSE.texpresso -t "$APPDIR/usr/share/licenses/texio"
 install -Dm644 packaging/linux/io.github.jakld.texio.metainfo.xml -t "$APPDIR/usr/share/metainfo"
 for s in 16 32 48 64 128 256 512; do
   install -Dm644 "assets/logo/texio-$s.png" "$APPDIR/usr/share/icons/hicolor/${s}x${s}/apps/io.github.jakld.texio.png"
@@ -25,6 +28,7 @@ export LDAI_OUTPUT=${LDAI_OUTPUT:-texio-x86_64.AppImage}
 
 linuxdeploy-x86_64.AppImage \
   --appdir "$APPDIR" \
+  --executable "$APPDIR/usr/bin/texpresso-xetex" \
   --desktop-file packaging/linux/io.github.jakld.texio.desktop \
   --icon-file assets/logo/texio-256.png \
   --icon-filename io.github.jakld.texio \

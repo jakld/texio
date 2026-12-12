@@ -16,15 +16,19 @@ you while you type.
 
 ## Features
 
-- **Live preview** — after a short typing pause (250 ms by default) the document is rebuilt
-  from your *unsaved* buffers in a private cache directory: the preamble is precompiled once
-  (mylatexformat), each update is a single engine pass, and a second pass only runs when
-  labels or the table of contents changed. Typical latency on a small document is
-  0.5–1 s from keystroke to updated PDF. A half-typed command never blanks the preview;
-  the last good PDF stays until the document compiles again. The preview starts from the
-  last full build's bibliography, glossaries and cross-references, and reads flattened
-  stand-ins of PNGs with transparency (pdfTeX re-encodes those on every run; a 144-page
-  thesis with ~50 screenshots updates in about 5 s instead of 13 s).
+- **Real-time preview** (Linux, macOS) — every keystroke is on the page within about 0.15 s,
+  also deep inside a 144-page thesis. A XeTeX that takes snapshots of itself
+  ([TeXpresso](https://github.com/let-def/texpresso)) goes back to the last snapshot before
+  the edit and sets only what follows. When you stop typing for 1.5 s, the exact pages of the
+  project's own engine replace them; the line you are editing stays where it is. A badge shows
+  which of the two you are looking at.
+- **Exact preview** — sets only the chapter that was edited, from your *unsaved* buffers in a
+  private cache directory, with the state (page number, counters, running heads, used
+  acronyms, …) the last run had there; the rest of the document follows only if that state
+  changes. The preamble is precompiled. A chapter of that thesis takes 0.6–1.6 s instead of
+  5 s for the whole document. Contents lists and page references follow when you pause. This is
+  also the live preview on Windows and wherever the real-time engine is missing. A half-typed
+  command never blanks the preview.
 - **Builds** — pdfLaTeX, XeLaTeX and LuaLaTeX through `latexmk` (bibliography with biber or
   BibTeX, `makeglossaries` for the `glossaries` package), or Tectonic. PSTricks drawings for
   `pst-pdf` are made with latex → dvips → ps2pdf before a pdfLaTeX build when they changed.
@@ -66,7 +70,7 @@ you while you type.
 | `crates/texio-core` | Document model, project/root-file detection, settings (no Qt) |
 | `crates/texio-build` | Build runner, live builds (shadow dir, preamble format), log parser (no Qt) |
 | `crates/texio-synctex` | SyncTeX reader for forward and inverse search (no Qt) |
-| `crates/texio-realtime` | Real-time preview on Linux and macOS: drives TeXpresso's XeTeX (no Qt, not used by the app yet) |
+| `crates/texio-realtime` | Real-time preview on Linux and macOS: drives TeXpresso's XeTeX (no Qt) |
 | `crates/texio-app` | The Qt Quick application: cxx-qt bridges and QML |
 | `assets/` | Logo, bundled fonts (Inter, JetBrains Mono), icons |
 | `third_party/` | TeXpresso (MIT, submodule) and our patches for it |
@@ -107,8 +111,17 @@ development files of FreeType, HarfBuzz, Graphite2, Fontconfig, libpng and ICU):
 
 ```bash
 scripts/build-engine.sh       # → target/engine/texpresso-xetex
-cargo test -p texio-realtime --test engine -- --ignored   # needs the engine and TeX Live
 ```
+
+A texio started from the build folder finds it there. Otherwise it looks next to itself and in
+`PATH`, or takes the path in `TEXIO_RT_ENGINE`. It also needs `xdvipdfmx` (part of TeX Live).
+
+#### Limits of the real-time pages
+
+They are typeset by XeTeX, so line and page breaks can differ from pdfLaTeX until the exact
+pages arrive. References, citations and contents are those of the last full build, and large
+PNGs are shown at a reduced resolution. Documents that XeTeX cannot typeset get the exact
+preview only. Both stages can be switched off in the settings.
 
 ## Packaging
 
@@ -132,6 +145,8 @@ Bundled fonts are licensed under the SIL Open Font License 1.1 (see `assets/font
 texio path/to/project            # open a folder (or a file with its folder)
 TEXIO_SELFTEST=1 texio <copy-of-tests/fixtures/sample-project>   # scripted UI self-test
 TEXIO_SELFTEST=thesis texio <copy-of-tests/fixtures/thesis-project>   # biber, glossaries, PSTricks
+TEXIO_SELFTEST=realtime texio <copy-of-tests/fixtures/thesis-project>   # typing, then exact pages
+TEXIO_RT_ENGINE=$PWD/target/engine/texpresso-xetex cargo test -p texio-realtime -- --ignored
 TEXIO_BENCH_MAIN=/path/root.tex cargo test -p texio-build --release bench_ -- --ignored --nocapture
 TEXIO_SCREENSHOT=out.png TEXIO_COLOR_SCHEME=dark QT_QPA_PLATFORM=offscreen texio <project>
 ```

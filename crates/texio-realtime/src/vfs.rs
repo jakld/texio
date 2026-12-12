@@ -75,12 +75,16 @@ struct FileRun {
     /// End of the part that was sent to the engine, or [`EVERYTHING`] after its end was.
     sent: i64,
     access: Access,
+    /// `seen` when the run began to write the file, as LaTeX does with its `.aux` file after
+    /// reading it. What it sees later is its own output.
+    read: i64,
 }
 
 const FRESH: FileRun = FileRun {
     seen: UNOPENED,
     sent: 0,
     access: Access::None,
+    read: UNOPENED,
 };
 
 /// State of one engine run; cloned for every snapshot.
@@ -123,6 +127,8 @@ pub struct Vfs {
     project_dir: PathBuf,
     seed_dir: Option<PathBuf>,
     redirect: Option<ImageRedirect>,
+    /// Files that are found by their name alone, after those of the project.
+    packages: HashMap<String, PathBuf>,
     files: Vec<File>,
     names: HashMap<String, FileId>,
     outputs: Vec<Vec<u8>>,
@@ -191,11 +197,16 @@ impl Vfs {
             project_dir,
             seed_dir,
             redirect,
+            packages: HashMap::new(),
             files: Vec::new(),
             names: HashMap::new(),
             outputs: Vec::new(),
             run: Run::default(),
         }
+    }
+
+    pub fn add_packages(&mut self, packages: HashMap<String, PathBuf>) {
+        self.packages.extend(packages);
     }
 
     fn key(&self, path: &Path) -> String {
@@ -293,6 +304,15 @@ impl Vfs {
         matches!(self.state(file).access, Access::Written(..))
     }
 
+    /// How much of the source of `file` the engine has seen.
+    fn source_seen(&self, file: FileId) -> i64 {
+        let state = self.state(file);
+        match state.access {
+            Access::Written(..) => state.read,
+            _ => state.seen,
+        }
+    }
+
     /// Replaces the source of `file` and compares. `None` if the engine cannot notice.
     fn change(&mut self, file: FileId, apply: impl FnOnce(&mut File)) -> Option<Change> {
         let entry = &mut self.files[file.0];
@@ -304,7 +324,8 @@ impl Vfs {
         let old = source(entry);
         apply(entry);
         let new = source(entry);
-        if self.seen(file) == UNOPENED || self.is_written(file) {
+        let seen = self.source_seen(file);
+        if seen == UNOPENED {
             return None;
         }
         let offset = match (&old, &new) {
@@ -318,10 +339,13 @@ impl Vfs {
             (None, None) => return None,
             _ => 0,
         };
-        Some(Change {
-            file,
-            offset: offset as i64,
-        })
+        let offset = offset as i64;
+        // For a file that is only read, the caller compares: the engine may have more of it
+        // in its buffers than it has used.
+        if self.is_written(file) && offset > seen {
+            return None;
+        }
+        Some(Change { file, offset })
     }
 
     /// Sets the text of an open editor buffer.
@@ -352,10 +376,7 @@ impl Vfs {
         let mut changes = Vec::new();
         for i in 0..self.files.len() {
             let file = FileId(i);
-            if self.seen(file) == UNOPENED
-                || self.is_written(file)
-                || self.files[i].buffer.is_some()
-            {
+            if self.source_seen(file) == UNOPENED || self.files[i].buffer.is_some() {
                 continue;
             }
             let key = self.files[i].path.clone();
@@ -397,7 +418,10 @@ impl Vfs {
             return None;
         }
         let p = self.project_dir.join(rel);
-        p.is_file().then_some(p)
+        if p.is_file() {
+            return Some(p);
+        }
+        self.packages.get(key).filter(|p| p.is_file()).cloned()
     }
 
     /// Makes the contents of `key` available for reading.
@@ -459,7 +483,11 @@ impl Vfs {
         let file = self.file_id(&key);
         let output = self.outputs.len();
         self.outputs.push(Vec::new());
-        self.state_mut(file).access = Access::Written(output, 0);
+        let state = self.state_mut(file);
+        if !matches!(state.access, Access::Written(..)) {
+            state.read = state.seen;
+        }
+        state.access = Access::Written(output, 0);
         self.run.open.insert(fid, (file, Kind(*b"OTHR")));
         match Path::new(&key).extension().and_then(|e| e.to_str()) {
             Some("xdv") => self.run.document = Some(file),
@@ -687,6 +715,39 @@ mod tests {
                 offset: 6
             }]
         );
+    }
+
+    #[test]
+    fn rescan_notices_files_that_were_read_and_then_written() {
+        let (dir, mut vfs) = setup();
+        let aux = open(&mut vfs, 0, "main.aux");
+        vfs.set_seen(aux, 8);
+        vfs.close(0);
+        assert_eq!(vfs.open_write(1, "main.aux"), aux);
+        vfs.append(1, b"own output");
+        vfs.close(1);
+        // LaTeX reads its own output at the end
+        assert_eq!(open(&mut vfs, 2, "main.aux"), aux);
+        vfs.set_seen(aux, EVERYTHING);
+        let log = vfs.open_write(3, "main.log");
+        assert!(vfs.rescan().is_empty());
+
+        std::fs::write(dir.path().join("seed/main.aux"), "seed new").unwrap();
+        std::fs::write(dir.path().join("proj/main.log"), "of a build").unwrap();
+        let file = std::fs::File::options()
+            .write(true)
+            .open(dir.path().join("seed/main.aux"))
+            .unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(
+            vfs.rescan(),
+            [Change {
+                file: aux,
+                offset: 5
+            }]
+        );
+        assert_ne!(aux, log);
+        assert_eq!(vfs.contents(aux), b"own output");
     }
 
     #[test]

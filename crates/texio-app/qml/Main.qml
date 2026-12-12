@@ -13,10 +13,12 @@ ApplicationWindow {
     property bool bottomPanelVisible: true
     property bool forceQuit: false
     property string statusText: qsTr("Ready")
-    // Live preview latency: last keystroke → new PDF on screen.
+    // Live preview latency: last keystroke → new pages drawn.
     property real lastEditTime: 0
     property int previewLatency: -1
     property bool latencyRealtime: false
+    // When the edit that is now being drawn was made.
+    property real drawStart: 0
     // The cursor line last looked up in the preview, and which kind of pages it was in.
     property int anchorLine: -1
     property bool anchorRealtime: false
@@ -148,26 +150,32 @@ ApplicationWindow {
         return rects
     }
 
+    // The PDF view is about to replace the pages: where is the anchor in the new ones?
+    function locateAnchor() {
+        if (window.anchorRealtime === workspace.realtimeShown)
+            return null
+        const rects = JSON.parse(workspace.forwardSearch(window.currentPath, window.anchorLine))
+        return rects.length > 0 ? { page: rects[0].page, y: rects[0].y } : null
+    }
+
     function previewUpdated() {
-        const editor = editorPane.currentEditor
-        const typed = workspace.realtimeShown || workspace.liveBuild
-        if (typed && window.lastEditTime > 0) {
-            window.previewLatency = Date.now() - window.lastEditTime
-            window.latencyRealtime = workspace.realtimeShown
+        if (!workspace.realtimeShown && !workspace.liveBuild)
+            return
+        if (window.lastEditTime > 0) {
+            window.drawStart = window.lastEditTime
             window.lastEditTime = 0
         }
-        if (!editor)
-            return
-        const view = previewPane.view
-        if (window.anchorRealtime !== workspace.realtimeShown && view && !isNaN(view.anchorY)) {
-            const before = view.anchorY
-            const rects = setAnchor(window.currentPath, window.anchorLine)
-            if (rects.length > 0)
-                view.placePoint(rects[0].page, rects[0].y, before)
-        }
         // Keep the part being edited in view.
-        if (typed)
+        if (editorPane.currentEditor)
             followTimer.restart()
+    }
+
+    function previewDrawn() {
+        if (window.drawStart > 0) {
+            window.previewLatency = Date.now() - window.drawStart
+            window.latencyRealtime = workspace.realtimeShown
+            window.drawStart = 0
+        }
     }
 
     // Forward search: show `line` of `path` in the PDF.
@@ -427,7 +435,9 @@ ApplicationWindow {
                         pages: workspace.pagesJson
                         realtime: workspace.realtimeShown
                         engineLabel: window.engineLabel
+                        locateAnchor: () => window.locateAnchor()
                         onUpdated: window.previewUpdated()
+                        onDrawn: window.previewDrawn()
                         onVisiblePagesChanged: (first, last) => workspace.setVisiblePages(first, last)
                         onPageClicked: (page, x, y) => window.syncFromPdf(page, x, y)
                         SplitView.preferredWidth: Math.round(mainSplit.width * 0.42)

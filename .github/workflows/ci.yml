@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, v1]
+    branches: [main, v1, v2]
   pull_request:
   workflow_dispatch:
 
@@ -20,8 +20,32 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p texio-core -p texio-build --all-targets -- -D warnings
-      - run: cargo test -p texio-core -p texio-build
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  realtime:
+    name: Real-time engine
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Libraries of the engine and TeX Live
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config poppler-utils ghostscript \
+            libfreetype-dev libharfbuzz-dev libgraphite2-dev libfontconfig-dev libpng-dev libicu-dev \
+            texlive-xetex texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended \
+            texlive-lang-german texlive-pstricks texlive-bibtex-extra texlive-science lmodern
+      - name: Build the engine
+        run: scripts/build-engine.sh
+      - name: Test
+        # (shared runners are too slow for the test that measures how fast an edit arrives)
+        run: cargo test -p texio-realtime --release -- --include-ignored --test-threads 1 --skip thesis_edit_arrives_in_time
+        env:
+          TEXIO_RT_ENGINE: ${{ github.workspace }}/target/engine/texpresso-xetex
 
   app:
     name: App (${{ matrix.os }})

@@ -28,6 +28,9 @@ const TEX_CHUNK: u32 = 256;
 const PATIENCE: Duration = Duration::from_millis(30);
 /// The same if there is no snapshot, so that everything would have to start over.
 const PATIENCE_WITHOUT_SNAPSHOT: Duration = Duration::from_secs(3);
+/// How long an edit waits for the first page that shows the edit before it. Otherwise no page
+/// would ever be finished while somebody types fast.
+const HOLD: Duration = Duration::from_millis(250);
 
 pub enum Command {
     SetBuffer(PathBuf, Vec<u8>),
@@ -60,6 +63,8 @@ pub struct Driver {
     /// Run time of the topmost process, not counting the time it waits for us.
     pub clock: Duration,
     pub resumed: Instant,
+    /// Edits wait until then, unless a page is published before.
+    pub hold: Option<Instant>,
 }
 
 enum Synced {
@@ -73,7 +78,11 @@ impl Driver {
     pub fn run(mut self) {
         self.start_engine();
         loop {
-            let mut commands: Vec<Command> = self.commands.try_iter().collect();
+            let mut commands: Vec<Command> = if self.hold_left().is_none() {
+                self.commands.try_iter().collect()
+            } else {
+                Vec::new()
+            };
             if !commands.is_empty() {
                 // Only the latest text of every buffer counts.
                 let mut latest: HashMap<PathBuf, usize> = HashMap::new();
@@ -121,13 +130,20 @@ impl Driver {
                 self.handle(query);
             }
             Ok(None) => {
-                self.wait(None);
+                let hold = self.hold_left();
+                self.wait(hold);
             }
             Err(e) => {
                 tracing::warn!("real-time engine: {e}");
                 self.ended();
             }
         }
+    }
+
+    fn hold_left(&self) -> Option<Duration> {
+        self.hold?
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
     }
 
     /// Waits for input from the engine or, without a `timeout`, also for a command.
@@ -239,6 +255,8 @@ impl Driver {
         );
         self.adopt(state);
         self.history.set_fences(fences);
+        // (pages of the snapshot itself do not count)
+        self.hold = Some(Instant::now() + HOLD);
     }
 
     /// Waits until the engine needs an answer. Only then is everything known that it has
@@ -468,12 +486,14 @@ impl Driver {
                 Some((PageHash::new(hasher.finalize()), page))
             })
             .collect();
+        self.hold = None;
         self.renderer.set_pages(first, pages);
         self.published = count;
     }
 
     /// The topmost process has closed its connection.
     fn ended(&mut self) {
+        self.hold = None;
         let snapshots = self.history.snapshots();
         let Some(top) = self.history.top() else {
             return;

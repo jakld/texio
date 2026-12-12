@@ -35,6 +35,7 @@
 #![cfg(unix)]
 
 pub mod engine;
+mod packages;
 pub mod protocol;
 pub mod render;
 mod session;
@@ -146,6 +147,9 @@ impl Session {
         let converter = engine::in_path("xdvipdfmx").ok_or(Error::NoConverter)?;
         std::fs::create_dir_all(&cache_dir)?;
 
+        let mut vfs = vfs::Vfs::new(dir.clone(), seed_dir, options.image_redirect);
+        vfs.add_packages(packages::collect(&cache_dir.join("packages"))?);
+
         let (event_sender, events) = channel();
         let (commands, command_receiver) = channel();
         let (wake, wake_receiver) = UnixStream::pair()?;
@@ -157,7 +161,7 @@ impl Session {
             engine,
             main: main.to_string_lossy().into_owned(),
             messages: None,
-            vfs: vfs::Vfs::new(dir.clone(), seed_dir, options.image_redirect),
+            vfs,
             dir,
             renderer,
             events: event_sender,
@@ -169,6 +173,7 @@ impl Session {
             published: 0,
             clock: Duration::ZERO,
             resumed: Instant::now(),
+            hold: None,
         };
         let thread = std::thread::Builder::new()
             .name("texio-realtime".into())

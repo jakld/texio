@@ -69,14 +69,37 @@ struct Rendered {
     used: u64,
 }
 
+impl Rendered {
+    fn page(&self, index: usize, hash: PageHash) -> PageOut {
+        PageOut {
+            index,
+            pdf_path: self.path.clone(),
+            hash,
+            w: self.size.0,
+            h: self.size.1,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Job {
+    xdv: Arc<Vec<u8>>,
+    index: usize,
+    version: u64,
+}
+
 #[derive(Default)]
 struct State {
     /// Content of every page as the engine last produced it.
     pages: Vec<PageHash>,
     /// What was last reported for every page.
     shown: Vec<Option<PageHash>>,
+    /// [`State::version`] of what was last reported.
+    shown_version: Vec<u64>,
+    /// Counts the calls of [`Renderer::set_pages`].
+    version: u64,
     /// Waiting for a worker.
-    queue: HashMap<PageHash, Arc<Vec<u8>>>,
+    queue: HashMap<PageHash, Job>,
     running: HashSet<PageHash>,
     failed: HashSet<PageHash>,
     done: HashMap<PageHash, Rendered>,
@@ -236,16 +259,25 @@ impl State {
         for (index, _) in self.pages.iter().enumerate().filter(|(_, h)| **h == hash) {
             if self.shown[index] != Some(hash) {
                 self.shown[index] = Some(hash);
-                out.push(PageOut {
-                    index,
-                    pdf_path: r.path.clone(),
-                    hash,
-                    w: r.size.0,
-                    h: r.size.1,
-                });
+                self.shown_version[index] = self.version;
+                out.push(r.page(index, hash));
             }
         }
         out
+    }
+
+    /// Reports a page that has changed again while it was rendered. Without this, nothing
+    /// would move on screen as long as somebody types faster than pages are rendered.
+    fn show_interim(&mut self, hash: PageHash, job: &Job) -> Option<PageOut> {
+        let i = job.index;
+        let outdated = self.shown.get(i).is_some_and(|s| *s != Some(self.pages[i]));
+        if !outdated || job.version <= self.shown_version[i] {
+            return None;
+        }
+        let page = self.done.get(&hash)?.page(i, hash);
+        self.shown[i] = Some(hash);
+        self.shown_version[i] = job.version;
+        Some(page)
     }
 
     /// Forgets queued content that no page has any more.
@@ -293,7 +325,7 @@ impl Shared {
     fn work(&self, worker: usize, reserved: bool) {
         let mut standby = Converter::start(self, worker).ok();
         loop {
-            let (hash, xdv) = {
+            let (hash, job) = {
                 let mut state = self.lock();
                 loop {
                     if state.quit {
@@ -301,9 +333,9 @@ impl Shared {
                     }
                     match state.pick(reserved, Instant::now()) {
                         Ok(hash) => {
-                            let xdv = state.queue.remove(&hash).expect("picked from the queue");
+                            let job = state.queue.remove(&hash).expect("picked from the queue");
                             state.running.insert(hash);
-                            break (hash, xdv);
+                            break (hash, job);
                         }
                         Err(Some(wait)) => {
                             state = self
@@ -319,8 +351,9 @@ impl Shared {
                 }
             };
             let target = self.page_path(hash);
-            let convert =
-                |converter: io::Result<Converter>| converter.and_then(|c| c.convert(&xdv, &target));
+            let convert = |converter: io::Result<Converter>| {
+                converter.and_then(|c| c.convert(&job.xdv, &target))
+            };
             let result = match standby.take() {
                 // A standby may have died while it waited.
                 Some(c) => convert(Ok(c)).or_else(|_| convert(Converter::start(self, worker))),
@@ -340,7 +373,10 @@ impl Shared {
                             used,
                         },
                     );
-                    let pages = state.show(hash);
+                    let mut pages = state.show(hash);
+                    if pages.is_empty() {
+                        pages.extend(state.show_interim(hash, &job));
+                    }
                     if !pages.is_empty() {
                         // sent under the lock: events have to arrive in order
                         let _ = self.events.send(Event::PagesChanged(pages));
@@ -409,6 +445,7 @@ impl Renderer {
         let mut guard = self.shared.lock();
         let state = &mut *guard;
         let old_count = state.pages.len();
+        state.version += 1;
         let mut out = Vec::new();
         for (index, (hash, xdv)) in (first..).zip(pages) {
             match index.cmp(&state.pages.len()) {
@@ -416,6 +453,7 @@ impl Renderer {
                 std::cmp::Ordering::Equal => {
                     state.pages.push(hash);
                     state.shown.push(None);
+                    state.shown_version.push(0);
                 }
                 std::cmp::Ordering::Greater => {
                     debug_assert!(false, "pages arrive in order");
@@ -433,7 +471,12 @@ impl Renderer {
             if state.done.contains_key(&hash) {
                 out.extend(state.show(hash));
             } else if !state.running.contains(&hash) && !state.failed.contains(&hash) {
-                state.queue.insert(hash, Arc::new(xdv));
+                let job = Job {
+                    xdv: Arc::new(xdv),
+                    index,
+                    version: state.version,
+                };
+                state.queue.insert(hash, job);
             }
         }
         state.drop_stale();
@@ -453,6 +496,7 @@ impl Renderer {
         if count < state.pages.len() {
             state.pages.truncate(count);
             state.shown.truncate(count);
+            state.shown_version.truncate(count);
             state.drop_stale();
             let _ = self.shared.events.send(Event::PageCount(count));
         }
@@ -516,10 +560,39 @@ mod tests {
         State {
             pages: pages.iter().map(|&n| hash(n)).collect(),
             shown: vec![None; pages.len()],
-            queue: queued.iter().map(|&n| (hash(n), Arc::default())).collect(),
+            shown_version: vec![0; pages.len()],
+            queue: queued.iter().map(|&n| (hash(n), Job::default())).collect(),
             visible: 0..1,
             ..State::default()
         }
+    }
+
+    #[test]
+    fn outdated_pages_are_shown_until_newer_ones_are_ready() {
+        let mut s = state(&[1], &[]);
+        s.version = 3;
+        let rendered = |s: &mut State, n| {
+            s.done.insert(
+                hash(n),
+                Rendered {
+                    path: PathBuf::new(),
+                    size: (1.0, 1.0),
+                    used: 0,
+                },
+            );
+        };
+        let job = |version| Job {
+            version,
+            ..Job::default()
+        };
+        // typed on while versions 1 and 2 were rendered; 2 is ready first
+        rendered(&mut s, 12);
+        rendered(&mut s, 11);
+        assert!(s.show_interim(hash(12), &job(2)).is_some());
+        assert_eq!(s.show_interim(hash(11), &job(1)), None);
+        rendered(&mut s, 1);
+        assert_eq!(s.show(hash(1)).len(), 1);
+        assert_eq!(s.show_interim(hash(12), &job(2)), None);
     }
 
     #[test]

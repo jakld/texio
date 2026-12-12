@@ -24,13 +24,16 @@ QtObject {
     // Each step runs after the previous one; a step may return a delay in ms.
     function run() {
         // the other suites test the exact preview
-        controller.realtime = controller.selfTestSuite === "realtime"
-        if (controller.selfTestSuite === "realtime") {
-            steps = realtimeSteps()
+        // ("fallback": the thesis suite with the real-time preview on, but without its engine)
+        const suite = controller.selfTestSuite
+        controller.realtime = suite.startsWith("realtime") || suite === "fallback"
+        if (suite.startsWith("realtime")) {
+            const [, file, line] = controller.selfTestSuite.split(":")
+            steps = realtimeSteps(file || "/docs/chapters/figures.tex", Number(line || 3))
             next()
             return
         }
-        if (controller.selfTestSuite === "thesis") {
+        if (suite === "thesis" || suite === "fallback") {
             steps = thesisSteps()
             next()
             return
@@ -139,11 +142,12 @@ QtObject {
             () => {
                 controller.livePreview = true
                 serialBefore = workspace.pdfSerial
+                window.previewLatency = -1
                 const e = editor()
                 e.goToLine(16, 1)
                 e.textEdit.insert(e.textEdit.cursorPosition, "Live ")
                 check("edit stays unsaved", workspace.isDirty(workspace.currentId))
-                return { until: () => workspace.pdfSerial > serialBefore && !workspace.previewing, timeout: 30000 }
+                return { until: () => workspace.pdfSerial > serialBefore && !workspace.previewing && window.previewLatency > 0, timeout: 30000 }
             },
             () => {
                 check("live build updates preview", workspace.liveBuild && workspace.pdfSerial > serialBefore)
@@ -364,14 +368,16 @@ QtObject {
 
     // TEXIO_SELFTEST=realtime on a copy of tests/fixtures/thesis-project: typing shows
     // real-time pages at once, and exact ones replace them after a pause. Needs the engine
-    // (scripts/build-engine.sh).
-    function realtimeSteps() {
+    // (scripts/build-engine.sh). On a copy of another project, name an empty line to type in:
+    // TEXIO_SELFTEST=realtime:/chapters/intro.tex:12
+    function realtimeSteps(file, line) {
         const type = () => {
             const e = editor()
             window.previewLatency = -1
             e.textEdit.insert(e.textEdit.cursorPosition, "wort ")
             return { until: () => window.previewLatency >= 0, timeout: 5000 }
         }
+        const fixture = file === "/docs/chapters/figures.tex"
         const typed = () => {
             latencies.push(window.previewLatency)
             check("real-time pages stay while typing", workspace.realtimeShown)
@@ -395,14 +401,14 @@ QtObject {
             },
             () => {
                 check("engine has read the document", workspace.realtimeReady)
-                workspace.openFile(workspace.rootPath + "/docs/chapters/figures.tex")
+                workspace.openFile(workspace.rootPath + file)
                 // references and citations of the full build are read again
-                return 5000
+                return Math.max(5000, previewPane.view.pageCount * 120)
             },
             () => {
                 const e = editor()
-                e.goToLine(3, 1)
-                window.syncToPdf(window.currentPath, 3, false)
+                e.goToLine(line, 1)
+                window.syncToPdf(window.currentPath, line, false)
                 return 300
             },
             () => {
@@ -421,6 +427,18 @@ QtObject {
             },
             type, typed, type, typed, type, typed, type, typed,
             type, typed, type, typed, type, typed, type, typed,
+            // fluent typing: updates must not wait for a pause
+            () => { serialBefore = workspace.pdfSerial; return 1 },
+            ...Array.from("fliessend getippter Text ohne Pause", c => () => {
+                editor().textEdit.insert(editor().textEdit.cursorPosition, c)
+                return 70
+            }),
+            () => {
+                const n = workspace.pdfSerial - serialBefore
+                console.log("INFO " + n + " updates during 35 fast keystrokes")
+                check("the preview moves while typing", n >= 8, String(n))
+                return 500
+            },
             () => {
                 const sorted = latencies.slice().sort((a, b) => a - b)
                 console.log("INFO latencies " + latencies.join(" ") + " ms, median " + sorted[sorted.length >> 1])
@@ -454,9 +472,14 @@ QtObject {
                 e.textEdit.insert(e.textEdit.cursorPosition, "ohne Nachlauf ")
                 return 4000
             },
+            // (an exact update of the rest of the document may still be running)
+            () => ({ until: () => !workspace.previewing, timeout: 60000 }),
             () => {
-                check("without exact pass real-time pages stay", workspace.realtimeShown && !workspace.previewing)
-                check("real-time pages are clean", workspace.errorCount === 0, workspace.diagnosticsJson)
+                check("real-time pages know the references", workspace.buildLog.indexOf("Reference `") < 0,
+                      workspace.buildLog.split("\n").filter(l => l.indexOf("Reference `") >= 0).slice(0, 3).join(" | "))
+                check("without exact pass real-time pages stay", workspace.realtimeShown && !workspace.previewing,
+                      workspace.realtimeShown + " " + workspace.previewing)
+                check("real-time pages are clean", !fixture || workspace.errorCount === 0, workspace.diagnosticsJson)
                 controller.realtime = false
                 return { until: () => !workspace.realtimeShown, timeout: 10000 }
             },

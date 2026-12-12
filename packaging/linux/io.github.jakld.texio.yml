@@ -38,6 +38,9 @@ modules:
     buildsystem: simple
     build-commands:
       - QMAKE=$(command -v qmake6 || command -v qmake) cargo build --release --offline -p texio-app
+      - scripts/build-engine.sh
+      - install -Dm755 target/engine/texpresso-xetex /app/bin/texpresso-xetex
+      - install -Dm644 target/engine/LICENSE.texpresso -t /app/share/licenses/texio
       - install -Dm755 target/release/texio /app/bin/texio
       - mkdir -p /app/texlive  # mount point of the TeX Live extension
       - install -Dm644 packaging/linux/io.github.jakld.texio.desktop -t /app/share/applications
