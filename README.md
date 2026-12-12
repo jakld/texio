@@ -51,6 +51,10 @@ you while you type.
   `\gls`/`\acrshort`-like commands, including your own `\newcommand`s.
 - **Editor** — tabs, LaTeX highlighting, line numbers, auto-indent, comment toggle, brace
   pairing, find and replace, project tree, outline across `\input`/`\include`.
+- **Git marks** — new, changed and deleted lines since the last commit are marked beside the
+  line numbers, also before you save; names of new, changed and deleted files are coloured in
+  the project tree and on tabs. texio only reads the repository (with the installed `git`);
+  committing and pushing stay in the tool you use for that.
 - **Design** — spacing and typography follow the macOS Human Interface Guidelines. Buttons and
   fields are pills, panes are rounded cards; soft shadows and tone separate them, not lines.
   Surfaces are solid (no translucency, no blur, no glass effects). Light and dark appearance.
@@ -168,6 +172,7 @@ texio path/to/project            # open a folder (or a file with its folder)
 TEXIO_SELFTEST=1 texio <copy-of-tests/fixtures/sample-project>   # scripted UI self-test
 TEXIO_SELFTEST=thesis texio <copy-of-tests/fixtures/thesis-project>   # biber, glossaries, PSTricks
 TEXIO_SELFTEST=realtime texio <copy-of-tests/fixtures/thesis-project>   # typing, then exact pages
+scripts/selftest-git.sh          # marks for changes, in a repository made for the test
 TEXIO_RT_ENGINE=$PWD/target/engine/texpresso-xetex cargo test -p texio-realtime -- --ignored
 TEXIO_BENCH_MAIN=/path/root.tex cargo test -p texio-build --release bench_ -- --ignored --nocapture
 TEXIO_SCREENSHOT=out.png TEXIO_COLOR_SCHEME=dark QT_QPA_PLATFORM=offscreen texio <project>

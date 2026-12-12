@@ -13,6 +13,8 @@ Item {
     property bool expandable: false
     property bool expanded: false
     property bool emphasized: false
+    // Git state of the file: "new" | "changed" | "deleted" | ""
+    property string gitState: ""
 
     signal clicked()
     signal doubleClicked()
@@ -54,7 +56,9 @@ Item {
                    - (root.iconName.length > 0 ? Theme.iconSize + parent.spacing : 0)
                    - (detailText.visible ? detailText.implicitWidth + parent.spacing : 0)
             text: root.text
+            color: Theme.gitColor(root.gitState, Theme.textPrimary)
             font.weight: root.selected || root.emphasized ? Font.Medium : Font.Normal
+            font.strikeout: root.gitState === "deleted"
         }
         UiText {
             id: detailText

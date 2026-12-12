@@ -10,10 +10,13 @@ use std::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use serde::Serialize;
+use texio_core::git::FileState;
 use texio_core::outline::{BufferedSources, outline};
 use texio_core::project::{find_main_file, resolve_root};
 use texio_core::tree::list_tree;
 use texio_core::{Document, Settings, paths};
+
+use crate::git_ops::state_name;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -34,6 +37,8 @@ pub mod qobject {
         #[qproperty(i32, current_id, cxx_name = "currentId")]
         /// Bumped whenever tab titles or dirty flags change.
         #[qproperty(i32, revision)]
+        /// Bumped whenever it is known anew what changed since the last commit.
+        #[qproperty(i32, git_revision, cxx_name = "gitRevision")]
         // ── Build state (see build_ops.rs) ──
         /// A full build is running.
         #[qproperty(bool, building)]
@@ -85,6 +90,25 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "refreshTree"]
         fn refresh_tree(self: Pin<&mut Workspace>);
+
+        // ── Changes since the last commit (see git_ops.rs) ──
+        #[qinvokable]
+        #[cxx_name = "refreshGit"]
+        fn refresh_git(self: Pin<&mut Workspace>);
+
+        #[qinvokable]
+        #[cxx_name = "pollGit"]
+        fn poll_git(self: Pin<&mut Workspace>);
+
+        /// "new" | "changed" | "deleted" | ""
+        #[qinvokable]
+        #[cxx_name = "gitState"]
+        fn git_state(self: &Workspace, id: i32) -> QString;
+
+        /// JSON list of `{first, count, kind}`, `first` counted from 0.
+        #[qinvokable]
+        #[cxx_name = "lineChanges"]
+        fn line_changes(self: &Workspace, id: i32) -> QString;
 
         /// Opens (or focuses) a file; returns its tab id, or 0 on failure.
         #[qinvokable]
@@ -236,6 +260,7 @@ pub struct WorkspaceRust {
     outline_json: QString,
     current_id: i32,
     revision: i32,
+    git_revision: i32,
     building: bool,
     previewing: bool,
     live_build: bool,
@@ -255,6 +280,7 @@ pub struct WorkspaceRust {
     build_millis: i32,
     pub(crate) build: crate::build_ops::BuildState,
     pub(crate) realtime: crate::realtime_ops::RealtimeState,
+    pub(crate) git: crate::git_ops::GitState,
     /// SyncTeX data of the PDFs on screen by file, parsed on first use.
     pub(crate) synctex: HashMap<PathBuf, Option<texio_synctex::Synctex>>,
     /// Labels, citations and definitions for completion (refreshed with the outline).
@@ -278,6 +304,7 @@ impl Default for WorkspaceRust {
             outline_json: QString::from("[]"),
             current_id: 0,
             revision: 0,
+            git_revision: 0,
             building: false,
             previewing: false,
             live_build: false,
@@ -297,6 +324,7 @@ impl Default for WorkspaceRust {
             build_millis: 0,
             build: Default::default(),
             realtime: Default::default(),
+            git: Default::default(),
             synctex: HashMap::new(),
             index: Default::default(),
             root: None,
@@ -315,6 +343,8 @@ struct TreeItem {
     depth: u32,
     dir: bool,
     expanded: bool,
+    /// Since the last commit: "new" | "changed" | "deleted" | "".
+    state: &'static str,
 }
 
 #[derive(Serialize)]
@@ -408,7 +438,9 @@ impl qobject::Workspace {
             .as_ref()
             .map(|m| m.to_string_lossy().into_owned())
             .unwrap_or_default()));
+        self.as_mut().forget_git();
         self.as_mut().refresh_tree();
+        self.as_mut().refresh_git();
         self.remember_folder(&root);
 
         if let Some(main) = main {
@@ -454,9 +486,15 @@ impl qobject::Workspace {
     pub fn refresh_tree(mut self: Pin<&mut Self>) {
         let json = match &self.rust().root {
             Some(root) => {
-                let items: Vec<TreeItem> = list_tree(root, &self.rust().expanded)
+                let gone = self.rust().deleted_files();
+                let items: Vec<TreeItem> = list_tree(root, &self.rust().expanded, &gone)
                     .into_iter()
                     .map(|e| TreeItem {
+                        state: state_name(match (e.deleted, e.dir) {
+                            (true, _) => Some(FileState::Deleted),
+                            (false, true) => self.rust().folder_state(&e.path),
+                            (false, false) => self.rust().file_state(&e.path),
+                        }),
                         path: e.path.to_string_lossy().into_owned(),
                         name: e.name,
                         depth: e.depth,
@@ -487,6 +525,7 @@ impl qobject::Workspace {
         match Document::open(&p) {
             Ok(doc) => {
                 let id = self.as_mut().add_doc(doc, None);
+                self.as_mut().refresh_git();
                 self.as_mut().refresh_outline();
                 id
             }
@@ -578,6 +617,7 @@ impl qobject::Workspace {
         };
         if dirty_changed {
             self.as_mut().bump_revision();
+            self.as_mut().show_git_states();
         }
         if let Some(path) = edited {
             self.buffer_edited(path, text);
@@ -601,6 +641,7 @@ impl qobject::Workspace {
             Ok(()) => {
                 self.as_mut().bump_revision();
                 self.as_mut().refresh_outline();
+                self.as_mut().refresh_git();
                 true
             }
             Err(msg) => {
@@ -625,6 +666,7 @@ impl qobject::Workspace {
                 self.as_mut().bump_revision();
                 self.as_mut().refresh_tree();
                 self.as_mut().refresh_outline();
+                self.as_mut().refresh_git();
                 true
             }
             Err(e) => {

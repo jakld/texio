@@ -334,6 +334,7 @@ impl qobject::Workspace {
             self.as_mut().set_previewing(false);
         } else {
             self.as_mut().set_building(false);
+            self.as_mut().refresh_git();
         }
         match result {
             JobResult::Full(out, _) if out.cancelled => {

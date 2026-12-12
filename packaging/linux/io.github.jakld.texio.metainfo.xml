@@ -22,6 +22,7 @@
       <li>SyncTeX forward and inverse search</li>
       <li>Completion for commands, environments, labels and citations</li>
       <li>Project tree, document outline across included files, find and replace</li>
+      <li>Marks for lines and files changed since the last git commit</li>
       <li>Light and dark appearance</li>
     </ul>
   </description>

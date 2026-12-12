@@ -2,6 +2,7 @@
 
 pub mod completion;
 pub mod document;
+pub mod git;
 pub mod highlight;
 pub mod latex;
 pub mod outline;

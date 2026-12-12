@@ -80,7 +80,10 @@ Item {
                         iconName: "refresh"
                         size: Theme.controlSmall + 2
                         toolTipText: qsTr("Refresh")
-                        onClicked: root.workspace.refreshTree()
+                        onClicked: {
+                            root.workspace.refreshTree()
+                            root.workspace.refreshGit()
+                        }
                     }
                     IconButton {
                         iconName: "folder"
@@ -97,7 +100,18 @@ Item {
                     visible: root.workspace.rootPath.length > 0
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    model: root.treeItems
+                    // Not a binding: the list must stay where it is when names change colour.
+                    function showItems() {
+                        const y = contentY
+                        model = root.treeItems
+                        forceLayout()
+                        contentY = Math.max(0, Math.min(y, contentHeight - height))
+                    }
+                    Component.onCompleted: showItems()
+                    Connections {
+                        target: root
+                        function onTreeItemsChanged() { fileList.showItems() }
+                    }
                     ScrollBar.vertical: ScrollBar {}
 
                     delegate: SidebarItem {
@@ -106,15 +120,23 @@ Item {
                         text: modelData.name
                         iconName: modelData.dir ? "folder" : "file-text"
                         depth: modelData.depth
-                        expandable: modelData.dir
+                        readonly property bool gone: modelData.state === "deleted"
+                        gitState: modelData.state
+                        expandable: modelData.dir && !gone
                         expanded: modelData.expanded
                         selected: !modelData.dir && modelData.path === root.currentPath
                         emphasized: modelData.path === root.workspace.mainFile
                         detail: modelData.path === root.workspace.mainFile ? qsTr("main") : ""
-                        onClicked: modelData.dir ? root.workspace.toggleFolder(modelData.path)
-                                                 : root.openFileRequested(modelData.path)
+                        onClicked: {
+                            if (gone)
+                                return
+                            if (modelData.dir)
+                                root.workspace.toggleFolder(modelData.path)
+                            else
+                                root.openFileRequested(modelData.path)
+                        }
                         onContextMenuRequested: (x, y) => {
-                            if (modelData.dir || !modelData.name.endsWith(".tex"))
+                            if (gone || modelData.dir || !modelData.name.endsWith(".tex"))
                                 return
                             fileMenu.path = modelData.path
                             fileMenu.popup()

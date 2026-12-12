@@ -98,6 +98,17 @@ QtObject {
     readonly property color warning: dark ? "#FFB224" : "#C2780A"
     readonly property color success: dark ? "#3DD68C" : "#1F8A4C"
 
+    // Since the last commit: names of files and bars next to lines.
+    readonly property color gitNew: dark ? "#57C98A" : "#1A7F45"
+    readonly property color gitChanged: dark ? "#78AEFF" : "#2762C4"
+    readonly property color gitDeleted: dark ? "#E5707A" : "#CC4650"
+
+    // Colour of a file name by its git state (see Workspace.gitState).
+    function gitColor(state, unchanged) {
+        return state === "new" ? gitNew : state === "changed" ? gitChanged
+             : state === "deleted" ? textTertiary : unchanged
+    }
+
     // Editor
     readonly property color editorCurrentLine: dark ? "#26262A" : "#F4F4F6"
     readonly property color editorGutterText: textTertiary

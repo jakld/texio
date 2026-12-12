@@ -104,6 +104,12 @@ Item {
                     readonly property bool dirty: { root.workspace.revision; return root.workspace.isDirty(docId) }
                     readonly property string title: { root.workspace.revision; return root.workspace.tabTitle(docId) }
 
+                    readonly property string gitState: {
+                        root.workspace.gitRevision
+                        root.workspace.revision
+                        return root.workspace.gitState(docId)
+                    }
+
                     width: Math.min(220, tabRow.implicitWidth + Theme.space4 + Theme.space2)
                     height: tabStrip.height
 
@@ -140,7 +146,7 @@ Item {
                             text: tab.title
                             font.pixelSize: Theme.sizeCallout
                             font.weight: tab.current ? Font.Medium : Font.Normal
-                            color: tab.current ? Theme.textPrimary : Theme.textSecondary
+                            color: Theme.gitColor(tab.gitState, tab.current ? Theme.textPrimary : Theme.textSecondary)
                         }
                         Item {
                             anchors.verticalCenter: parent.verticalCenter

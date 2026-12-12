@@ -570,6 +570,15 @@ ApplicationWindow {
         onTriggered: workspace.settle(controller.engine)
     }
 
+    // Commits and checkouts happen elsewhere, in a terminal for example.
+    Timer {
+        interval: 2000
+        repeat: true
+        running: workspace.rootPath.length > 0
+        onTriggered: workspace.pollGit()
+    }
+    onActiveChanged: if (active) workspace.refreshGit()
+
     Timer {
         id: outlineTimer
         interval: 600

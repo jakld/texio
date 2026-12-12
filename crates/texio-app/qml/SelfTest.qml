@@ -33,6 +33,11 @@ QtObject {
             next()
             return
         }
+        if (suite === "git") {
+            steps = gitSteps()
+            next()
+            return
+        }
         if (suite === "thesis" || suite === "fallback") {
             steps = thesisSteps()
             next()
@@ -529,6 +534,80 @@ QtObject {
             timer.interval = Math.max(1, result)
         }
         timer.start()
+    }
+
+    // ── Marks for changes since the last commit (run by scripts/selftest-git.sh) ──
+    function gitSteps() {
+        const states = () => {
+            const s = {}
+            for (const e of JSON.parse(workspace.treeJson))
+                s[e.name] = e.state
+            return s
+        }
+        const marks = () => editor().lineChanges.map(c => c.kind + " " + c.first + "+" + c.count).join(", ")
+        const insertAt = (line, text) => {
+            editor().goToLine(line, 1)
+            editor().textEdit.insert(editor().textEdit.cursorPosition, text)
+            editor().flush()
+        }
+        const removeLine = line => {
+            const t = editor().textEdit
+            const start = editor().positionOfLine(line)
+            t.remove(start, t.text.indexOf("\n", start) + 1)
+            editor().flush()
+        }
+        return [
+            () => ({ until: () => workspace.rootPath.length > 0 && editor() !== null }),
+            () => {
+                workspace.toggleFolder(workspace.rootPath + "/chapters")
+                return { until: () => states()["notes.tex"] === "new" }
+            },
+            () => {
+                const s = states()
+                check("unchanged file has no mark", s["main.tex"] === "" && s["math.tex"] === "", JSON.stringify(s))
+                check("deleted file is listed", s["old.tex"] === "deleted", JSON.stringify(s))
+                check("folder shows changes inside", s["chapters"] === "changed", JSON.stringify(s))
+                check("no marks on unchanged lines", marks() === "", marks())
+                insertAt(4, "% new line\n")
+                check("new line is marked", marks() === "new 3+1", marks())
+                insertAt(8, "x")
+                check("changed line is marked", marks() === "new 3+1, changed 7+1", marks())
+                removeLine(12)
+                check("deleted line is marked", marks() === "new 3+1, changed 7+1, deleted 11+0", marks())
+                const e = editor()
+                const number = e.gutterItem.children.find(c => c.line === 9)
+                const numberTop = number.mapToItem(e, 0, 0).y
+                const lineTop = e.textEdit.mapToItem(e, 0, e.textEdit.positionToRectangle(e.positionOfLine(9)).y).y
+                check("line numbers stay beside their lines", Math.abs(numberTop - lineTop) < 2, numberTop + " / " + lineTop)
+                check("unsaved changes colour the file", states()["main.tex"] === "changed"
+                      && workspace.gitState(workspace.currentId) === "changed", JSON.stringify(states()))
+                return 400
+            },
+            () => {
+                shot("git")
+                editor().textEdit.undo()
+                editor().flush()
+                check("undo takes the mark away", marks() === "new 3+1, changed 7+1", marks())
+                workspace.saveAll()
+                // a file git does not know has no marks, only its name is coloured
+                const id = workspace.newFile()
+                workspace.setText(id, "Please commit.\n")
+                workspace.saveAs(id, workspace.rootPath + "/commit-now.tex")
+                return { until: () => workspace.gitState(workspace.currentId) === "new" || workspace.gitState(workspace.currentId) === "" }
+            },
+            () => {
+                check("no marks in a new file", marks() === "", marks())
+                return { until: () => Object.values(states()).every(s => s === ""), timeout: 15000 }
+            },
+            () => {
+                check("a commit made elsewhere clears all marks", Object.values(states()).every(s => s === ""), JSON.stringify(states()))
+                workspace.activate(workspace.idForPath(workspace.mainFile))
+                return 200
+            },
+            () => {
+                check("lines are unmarked after the commit", marks() === "", marks())
+            }
+        ]
     }
 
     // Extra screenshot next to TEXIO_SCREENSHOT (out.png → out-<name>.png).

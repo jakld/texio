@@ -13,6 +13,7 @@ Item {
     property int fontSize: 13
 
     readonly property alias textEdit: editor
+    readonly property alias gutterItem: gutter
     readonly property real lineHeight: editor.lineCount > 0 ? editor.contentHeight / editor.lineCount : metrics.height
     readonly property int cursorLine: Math.max(1, Math.round((editor.cursorRectangle.y - editor.topPadding) / lineHeight) + 1)
     readonly property int cursorColumn: editor.cursorPosition - editor.text.lastIndexOf("\n", editor.cursorPosition - 1)
@@ -88,8 +89,26 @@ Item {
     function flush() {
         if (loaded && syncTimer.running) {
             syncTimer.stop()
-            workspace.setText(docId, editor.text)
+            sync()
         }
+    }
+
+    function sync() {
+        workspace.setText(docId, editor.text)
+        updateLineChanges()
+    }
+
+    // ── Changes since the last commit ──────────────────────────────────────────
+    // [{ first, count, kind }]; `first` counts from 0, "deleted" lines were above it
+    property var lineChanges: []
+
+    function updateLineChanges() {
+        lineChanges = JSON.parse(workspace.lineChanges(docId))
+    }
+
+    Connections {
+        target: root.workspace
+        function onGitRevisionChanged() { root.updateLineChanges() }
     }
 
     function reloadFromWorkspace() {
@@ -101,7 +120,7 @@ Item {
     Timer {
         id: syncTimer
         interval: root.workspace.realtimeReady ? 25 : 120
-        onTriggered: root.workspace.setText(root.docId, editor.text)
+        onTriggered: root.sync()
     }
 
     Component.onCompleted: {
@@ -283,28 +302,33 @@ Item {
     }
 
     // ── Gutter ─────────────────────────────────────────────────────────────────
-    ListView {
+    // Only the numbers on screen. Not a ListView: it moves its content on its own when lines
+    // come and go, and the numbers would no longer sit beside their lines.
+    Item {
         id: gutter
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: Math.max(44, digits.implicitWidth + 2 * Theme.space3)
-        model: editor.lineCount
-        interactive: false
         clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        topMargin: editor.topPadding
-        contentY: flick.contentY - editor.topPadding
-        delegate: Text {
-            required property int index
-            width: gutter.width - Theme.space2
-            height: root.lineHeight
-            horizontalAlignment: Text.AlignRight
-            verticalAlignment: Text.AlignVCenter
-            text: index + 1
-            font.family: Theme.fontMono
-            font.pixelSize: root.fontSize - 1
-            color: index + 1 === root.cursorLine ? Theme.textSecondary : Theme.editorGutterText
+        readonly property int firstLine: Math.max(0, Math.floor((flick.contentY - editor.topPadding) / root.lineHeight))
+
+        Repeater {
+            model: Math.ceil(gutter.height / root.lineHeight) + 1
+            delegate: Text {
+                required property int index
+                readonly property int line: gutter.firstLine + index + 1
+                y: editor.topPadding + (line - 1) * root.lineHeight - flick.contentY
+                width: gutter.width - Theme.space2
+                height: root.lineHeight
+                visible: line <= editor.lineCount
+                horizontalAlignment: Text.AlignRight
+                verticalAlignment: Text.AlignVCenter
+                text: line
+                font.family: Theme.fontMono
+                font.pixelSize: root.fontSize - 1
+                color: line === root.cursorLine ? Theme.textSecondary : Theme.editorGutterText
+            }
         }
     }
     Text {
@@ -313,6 +337,33 @@ Item {
         text: String(editor.lineCount) + "0"
         font.family: Theme.fontMono
         font.pixelSize: root.fontSize - 1
+    }
+
+    // A bar beside new and changed lines, a short dash where lines were deleted.
+    Item {
+        id: changeBars
+        z: 1 // the dash reaches into the highlighted current line
+        anchors.left: gutter.right
+        anchors.leftMargin: -Theme.space1
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: Theme.space2
+        clip: true
+
+        Repeater {
+            model: root.lineChanges
+            delegate: Rectangle {
+                required property var modelData
+                readonly property bool gap: modelData.kind === "deleted"
+                readonly property real lineTop: editor.topPadding + modelData.first * root.lineHeight - flick.contentY
+                y: gap ? Math.max(0, lineTop - height / 2) : lineTop + 1
+                width: gap ? parent.width : 3
+                height: gap ? 3 : modelData.count * root.lineHeight - 2
+                radius: 1.5
+                visible: y < changeBars.height && y + height > 0
+                color: gap ? Theme.gitDeleted : modelData.kind === "new" ? Theme.gitNew : Theme.gitChanged
+            }
+        }
     }
 
     // ── Text ───────────────────────────────────────────────────────────────────
