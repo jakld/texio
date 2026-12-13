@@ -20,6 +20,7 @@ Item {
     signal newFileRequested()
     signal edited(int docId)
     signal syncRequested(int docId, int line)
+    signal conflictResolved(int docId, bool useDisk)
 
     function updateCurrentEditor() {
         currentEditor = editors[workspace.currentId] ?? null
@@ -204,6 +205,15 @@ Item {
                     Layout.fillWidth: true
                     editor: root.currentEditor
                     onClosed: if (root.currentEditor) root.currentEditor.focusEditor()
+                }
+
+                ConflictBar {
+                    readonly property int docId: root.workspace.currentId
+                    Layout.fillWidth: true
+                    visible: { root.workspace.revision; return root.workspace.hasConflict(docId) }
+                    fileName: { root.workspace.revision; return root.workspace.tabTitle(docId) }
+                    onDiskChosen: root.conflictResolved(docId, true)
+                    onMineChosen: root.conflictResolved(docId, false)
                 }
 
                 // ── Editors ────────────────────────────────────────────────────────────

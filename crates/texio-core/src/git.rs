@@ -35,14 +35,16 @@ pub struct Status {
 
 type Stamp = [Option<SystemTime>; 3];
 
-fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Option<Vec<u8>> {
+/// `git` in `dir`, reading only.
+pub(crate) fn command(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     // No lock on the index (somebody may be committing), and no file monitor that stays behind.
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
-        .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        // nor does looking for a commit fetch it
+        .env("GIT_NO_LAZY_FETCH", "1");
     for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
         cmd.env_remove(var);
     }
@@ -52,11 +54,18 @@ fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Option
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd.output().ok()?;
+    cmd
+}
+
+pub(crate) fn git<S: AsRef<OsStr>>(
+    dir: &Path,
+    args: impl IntoIterator<Item = S>,
+) -> Option<Vec<u8>> {
+    let out = command(dir).args(args).output().ok()?;
     out.status.success().then_some(out.stdout)
 }
 
-fn line(out: Vec<u8>) -> String {
+pub(crate) fn line(out: Vec<u8>) -> String {
     let text = String::from_utf8_lossy(&out);
     text.trim_end_matches(['\n', '\r']).to_string()
 }

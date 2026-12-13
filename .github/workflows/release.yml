@@ -66,6 +66,8 @@ jobs:
           WAYLAND_DISPLAY=wayland-test QT_QPA_PLATFORM=wayland \
             scripts/selftest-git.sh "$PWD/texio-x86_64.AppImage"
           WAYLAND_DISPLAY=wayland-test QT_QPA_PLATFORM=wayland \
+            scripts/selftest-remote.sh "$PWD/texio-x86_64.AppImage"
+          WAYLAND_DISPLAY=wayland-test QT_QPA_PLATFORM=wayland \
             scripts/selftest-update.sh "$PWD/texio-x86_64.AppImage"
           kill %1
       - uses: actions/upload-artifact@v4

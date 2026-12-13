@@ -20,6 +20,8 @@ Item {
     property bool loaded: false
 
     signal edited()
+    // Another program wrote the file, and its text was taken over.
+    signal replaced()
     // Ctrl+click: show this source line in the PDF.
     signal syncRequested(int line)
 
@@ -111,10 +113,32 @@ Item {
         function onGitRevisionChanged() { root.updateLineChanges() }
     }
 
-    function reloadFromWorkspace() {
+    // ── Changes by other programs ──────────────────────────────────────────────
+    // Takes the text of the workspace over. Cursor and view stay with the line they were at,
+    // and undo brings the old text back.
+    function takeText() {
+        const patch = JSON.parse(workspace.patchFor(docId, editor.text, editor.cursorPosition))
+        const height = editor.cursorRectangle.y - flick.contentY
+        closeCompletion()
+        syncTimer.stop()
         loaded = false
-        editor.text = workspace.text(docId)
+        if (patch.end > patch.start)
+            editor.remove(patch.start, patch.end)
+        if (patch.insert.length > 0)
+            editor.insert(patch.start, patch.insert)
+        editor.cursorPosition = patch.cursor
         loaded = true
+        flick.contentY = Math.max(0, Math.min(editor.cursorRectangle.y - height, flick.contentHeight - flick.height))
+        updateLineChanges()
+        replaced()
+    }
+
+    Connections {
+        target: root.workspace
+        function onTextReplaced(id) {
+            if (id === root.docId)
+                root.takeText()
+        }
     }
 
     Timer {

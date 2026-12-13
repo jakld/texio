@@ -8,6 +8,7 @@ pub mod latex;
 pub mod outline;
 pub mod paths;
 pub mod project;
+pub mod remote;
 pub mod settings;
 pub mod tree;
 pub mod update;

@@ -14,6 +14,10 @@ Item {
     // A newer version of texio, or ""
     property string availableUpdate: ""
 
+    // The branch of the git remote that has commits that are missing here, or ""
+    property string remoteNews: ""
+
+    signal remoteDismissed()
     signal updateOpened()
     signal updateDismissed()
 
@@ -32,8 +36,16 @@ Item {
             color: Theme.textSecondary
         }
         Item { Layout.fillWidth: true }
-        UpdateNotice {
-            version: root.availableUpdate
+        NoticePill {
+            text: root.remoteNews.length > 0 ? qsTr("New changes on %1").arg(root.remoteNews) : ""
+            toolTipText: qsTr("“git pull” brings them here. texio itself never changes the repository.")
+            hideText: qsTr("Hide")
+            onDismissed: root.remoteDismissed()
+        }
+        NoticePill {
+            text: root.availableUpdate.length > 0 ? qsTr("texio %1 is available").arg(root.availableUpdate) : ""
+            hideText: qsTr("Hide for this version")
+            clickable: true
             onOpened: root.updateOpened()
             onDismissed: root.updateDismissed()
         }

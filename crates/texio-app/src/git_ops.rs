@@ -7,7 +7,9 @@ use std::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use texio_core::git::{Baselines, FileState, Status, line_changes, same_text};
+use texio_core::remote::Ahead;
 
+use crate::realtime::RtCommand;
 use crate::workspace::{OpenDoc, WorkspaceRust, qobject};
 
 #[derive(Default)]
@@ -17,6 +19,8 @@ pub struct GitState {
     /// A look at the repository is under way; `again` if something happened meanwhile.
     running: bool,
     again: bool,
+    /// New commits at the remote that are not here yet.
+    ahead: Option<Ahead>,
 }
 
 impl WorkspaceRust {
@@ -80,6 +84,7 @@ impl qobject::Workspace {
             .iter()
             .filter_map(|d| Some(d.doc.path()?.to_path_buf()))
             .collect();
+        let ahead = self.rust().git.ahead.clone();
         let mut base = {
             let mut rust = self.as_mut().rust_mut();
             if std::mem::replace(&mut rust.git.running, true) {
@@ -92,23 +97,36 @@ impl qobject::Workspace {
         std::thread::spawn(move || {
             let status = Status::of(&folder);
             base.update(&open, &folder, status.head.clone());
-            let _ = qt.queue(move |obj| obj.apply_git(folder, status, base));
+            // pulled meanwhile?
+            let outdated = ahead.filter(|a| !a.still(&folder));
+            let _ = qt.queue(move |mut obj| {
+                if outdated.is_some() && obj.rust().git.ahead == outdated {
+                    obj.as_mut().set_ahead(None);
+                }
+                obj.apply_git(folder, status, base);
+            });
         });
     }
 
     fn apply_git(mut self: Pin<&mut Self>, folder: PathBuf, status: Status, base: Baselines) {
-        let (again, current) = {
+        let (again, current, moved) = {
             let mut rust = self.as_mut().rust_mut();
             rust.git.running = false;
             let current = rust.root.as_ref() == Some(&folder);
+            let before = rust.git.status.head.clone();
+            let moved = current && before.is_some() && before != status.head;
             if current {
                 rust.git.status = status;
                 rust.git.base = base;
             }
-            (std::mem::take(&mut rust.git.again), current)
+            (std::mem::take(&mut rust.git.again), current, moved)
         };
         if current {
             self.as_mut().show_git_states();
+        }
+        if moved {
+            self.rust().realtime.send(RtCommand::Rescan);
+            self.as_mut().head_moved();
         }
         if again {
             self.refresh_git();
@@ -117,9 +135,38 @@ impl qobject::Workspace {
 
     /// The folder changed: what is known belongs to the old one.
     pub(crate) fn forget_git(mut self: Pin<&mut Self>) {
-        let mut rust = self.as_mut().rust_mut();
-        rust.git.status = Status::default();
-        rust.git.base = Baselines::default();
+        {
+            let mut rust = self.as_mut().rust_mut();
+            rust.git.status = Status::default();
+            rust.git.base = Baselines::default();
+        }
+        self.set_ahead(None);
+    }
+
+    fn set_ahead(mut self: Pin<&mut Self>, ahead: Option<Ahead>) {
+        let name = ahead.as_ref().map_or("", |a| a.name.as_str());
+        self.as_mut().set_remote_news(QString::from(name));
+        self.rust_mut().git.ahead = ahead;
+    }
+
+    pub fn check_remote(self: Pin<&mut Self>) {
+        let Some(folder) = self.rust().root.clone() else {
+            return;
+        };
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            if let Some(ahead) = Ahead::look(&folder) {
+                let _ = qt.queue(move |obj| {
+                    if obj.rust().root.as_ref() == Some(&folder) {
+                        obj.set_ahead(Some(ahead));
+                    }
+                });
+            }
+        });
+    }
+
+    pub fn dismiss_remote(self: Pin<&mut Self>) {
+        self.set_ahead(None);
     }
 
     /// Brings sidebar, tabs and editors up to date.

@@ -177,6 +177,17 @@ Popup {
                             }
                         }
                     }
+                    Row {
+                        title: qsTr("Check the git remote")
+                        detail: qsTr("Ask for new commits when a project is opened. Nothing is pulled.")
+                        ToggleSwitch {
+                            checked: root.controller.checkRemote
+                            onToggled: {
+                                root.controller.checkRemote = checked
+                                root.save()
+                            }
+                        }
+                    }
                 }
 
                 SectionTitle { text: qsTr("Editor") }

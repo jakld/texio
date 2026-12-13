@@ -48,6 +48,8 @@ pub struct Settings {
     pub latest_version: Option<String>,
     /// The version the user does not want to hear about again.
     pub dismissed_version: Option<String>,
+    /// Ask the git remote of a project for new commits when it is opened.
+    pub check_remote: bool,
     /// Folder that was open when texio was last closed.
     pub last_folder: Option<std::path::PathBuf>,
     /// Main file chosen by hand per project folder (folder path → main file path).
@@ -71,6 +73,7 @@ impl Default for Settings {
             update_checked_at: 0,
             latest_version: None,
             dismissed_version: None,
+            check_remote: true,
             last_folder: None,
             main_files: Default::default(),
         }

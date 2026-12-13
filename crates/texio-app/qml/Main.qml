@@ -73,6 +73,10 @@ ApplicationWindow {
         function onLivePreviewChanged() { window.configureRealtime() }
         function onRealtimeChanged() { window.configureRealtime() }
         function onExactPassChanged() { window.configureRealtime() }
+        function onCheckRemoteChanged() {
+            workspace.dismissRemote()
+            window.checkRemote()
+        }
         function onCheckUpdatesChanged() {
             controller.refreshUpdate()
             window.checkForUpdate()
@@ -93,6 +97,18 @@ ApplicationWindow {
         request.setRequestHeader("Accept", "application/vnd.github+json")
         request.setRequestHeader("Accept-Language", "en") // not the language of the system
         request.send()
+    }
+    // Are there new commits where the project comes from? Asked when it is opened.
+    function checkRemote() {
+        // (other self-tests and screenshots stay off the network)
+        const scripted = controller.selfTest || controller.screenshotPath.length > 0
+        if (controller.checkRemote && (!scripted || controller.selfTestSuite.startsWith("remote")))
+            workspace.checkRemote()
+    }
+    Timer {
+        id: remoteTimer
+        interval: 500
+        onTriggered: window.checkRemote()
     }
     // Not while the window is still being set up.
     Timer {
@@ -152,7 +168,22 @@ ApplicationWindow {
     function build() {
         editorPane.flushAll()
         workspace.saveAll()
-        workspace.build(controller.engine)
+        if (!showConflict())
+            workspace.build(controller.engine)
+    }
+
+    // Other programs may have changed open files. What was typed has to be known before.
+    function followDisk() {
+        editorPane.flushAll()
+        workspace.followDisk()
+    }
+
+    // A file could not be saved because another program changed it: shows the choice.
+    function showConflict() {
+        const id = workspace.firstConflict()
+        if (id > 0)
+            workspace.activate(id)
+        return id > 0
     }
 
     function buildStateColor(state) {
@@ -360,10 +391,12 @@ ApplicationWindow {
                 if (docId > 0) {
                     if (window.saveDoc(docId))
                         workspace.closeTab(docId)
+                    else
+                        window.showConflict()
                 } else if (workspace.saveAll() && !workspace.hasUnsaved()) {
                     window.forceQuit = true
                     window.close()
-                } else {
+                } else if (!window.showConflict()) {
                     toast.show(qsTr("Some documents could not be saved (untitled files need “Save As”)."), true)
                 }
             } else if (button === MessageDialog.Discard) {
@@ -534,6 +567,10 @@ ApplicationWindow {
                         onOpenFolderRequested: folderDialog.open()
                         onNewFileRequested: workspace.newFile()
                         onSyncRequested: (docId, line) => window.syncToPdf(workspace.tabPath(docId), line, false)
+                        onConflictResolved: (docId, useDisk) => {
+                            editorPane.flush(docId)
+                            workspace.resolveConflict(docId, useDisk)
+                        }
                         onEdited: {
                             outlineTimer.restart()
                             window.lastEditTime = Date.now()
@@ -599,6 +636,8 @@ ApplicationWindow {
             statusText: window.statusText
             statusColor: window.buildStateColor(workspace.buildState)
             availableUpdate: controller.availableUpdate
+            remoteNews: workspace.remoteNews
+            onRemoteDismissed: workspace.dismissRemote()
             onUpdateOpened: Qt.openUrlExternally(controller.releasePage())
             onUpdateDismissed: controller.dismissUpdate()
         }
@@ -618,11 +657,15 @@ ApplicationWindow {
 
     Connections {
         target: workspace
+        function onTextReplaced(id) { if (controller.livePreview) liveTimer.restart() }
+        // a commit, checkout or pull, also of files that are not open
+        function onHeadMoved() { if (controller.livePreview) liveTimer.restart() }
         function onBuildSummaryChanged() {
             if (workspace.buildSummary.length > 0)
                 window.statusText = workspace.buildSummary
         }
         function onRootPathChanged() {
+            remoteTimer.restart()
             // Without a PDF that the live preview can build on, set the document once in the
             // background, so the first edit is fast (checked after openFolder() has looked for
             // an existing PDF).
@@ -672,14 +715,22 @@ ApplicationWindow {
         onTriggered: workspace.settle(controller.engine)
     }
 
-    // Commits and checkouts happen elsewhere, in a terminal for example.
+    // Commits, checkouts and pulls happen elsewhere, in a terminal for example.
     Timer {
         interval: 2000
         repeat: true
-        running: workspace.rootPath.length > 0
-        onTriggered: workspace.pollGit()
+        running: workspace.rootPath.length > 0 || workspace.currentId > 0
+        onTriggered: {
+            window.followDisk()
+            workspace.pollGit()
+        }
     }
-    onActiveChanged: if (active) workspace.refreshGit()
+    onActiveChanged: {
+        if (active) {
+            window.followDisk()
+            workspace.refreshGit()
+        }
+    }
 
     Timer {
         id: outlineTimer

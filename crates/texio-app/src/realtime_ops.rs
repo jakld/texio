@@ -30,7 +30,7 @@ pub struct RealtimeState {
 }
 
 impl RealtimeState {
-    fn send(&self, command: RtCommand) {
+    pub(crate) fn send(&self, command: RtCommand) {
         if let Some((_, sender)) = &self.session {
             let _ = sender.send(command);
         }

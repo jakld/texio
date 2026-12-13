@@ -3,6 +3,7 @@
 
 mod build_ops;
 mod controller;
+mod disk_ops;
 mod git_ops;
 mod highlight_bridge;
 mod realtime;

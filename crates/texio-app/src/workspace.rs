@@ -39,6 +39,8 @@ pub mod qobject {
         #[qproperty(i32, revision)]
         /// Bumped whenever it is known anew what changed since the last commit.
         #[qproperty(i32, git_revision, cxx_name = "gitRevision")]
+        /// The branch of the git remote that has new commits, e.g. “origin/main”, or "".
+        #[qproperty(QString, remote_news, cxx_name = "remoteNews")]
         // ── Build state (see build_ops.rs) ──
         /// A full build is running.
         #[qproperty(bool, building)]
@@ -99,6 +101,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "pollGit"]
         fn poll_git(self: Pin<&mut Workspace>);
+
+        /// Asks the git remote, in the background, whether it has new commits.
+        #[qinvokable]
+        #[cxx_name = "checkRemote"]
+        fn check_remote(self: Pin<&mut Workspace>);
+
+        /// Takes the notice about them away.
+        #[qinvokable]
+        #[cxx_name = "dismissRemote"]
+        fn dismiss_remote(self: Pin<&mut Workspace>);
 
         /// "new" | "changed" | "deleted" | ""
         #[qinvokable]
@@ -229,6 +241,43 @@ pub mod qobject {
         #[cxx_name = "cancelBuild"]
         fn cancel_build(self: Pin<&mut Workspace>);
 
+        // ── Files changed by other programs (see disk_ops.rs) ──
+        /// Looks at the open files: takes changes over, or marks a conflict with unsaved ones.
+        /// Text that is still on its way from an editor has to be here before.
+        #[qinvokable]
+        #[cxx_name = "followDisk"]
+        fn follow_disk(self: Pin<&mut Workspace>);
+
+        /// The file of this tab was changed while there were unsaved changes in it.
+        #[qinvokable]
+        #[cxx_name = "hasConflict"]
+        fn has_conflict(self: &Workspace, id: i32) -> bool;
+
+        /// The first tab with a conflict, or 0.
+        #[qinvokable]
+        #[cxx_name = "firstConflict"]
+        fn first_conflict(self: &Workspace) -> i32;
+
+        /// Ends a conflict: with the text of the file, or with the one in the editor.
+        #[qinvokable]
+        #[cxx_name = "resolveConflict"]
+        fn resolve_conflict(self: Pin<&mut Workspace>, id: i32, use_disk: bool);
+
+        /// Turns `shown` into the text of the tab: JSON `{start, end, insert, cursor}`.
+        #[qinvokable]
+        #[cxx_name = "patchFor"]
+        fn patch_for(self: &Workspace, id: i32, shown: &QString, cursor: i32) -> QString;
+
+        /// The text of a tab was replaced by what is on disk.
+        #[qsignal]
+        #[cxx_name = "textReplaced"]
+        fn text_replaced(self: Pin<&mut Workspace>, id: i32);
+
+        /// The repository is at another commit: files may have changed that are not open.
+        #[qsignal]
+        #[cxx_name = "headMoved"]
+        fn head_moved(self: Pin<&mut Workspace>);
+
         #[qsignal]
         #[cxx_name = "tabOpened"]
         fn tab_opened(self: Pin<&mut Workspace>, id: i32);
@@ -261,6 +310,7 @@ pub struct WorkspaceRust {
     current_id: i32,
     revision: i32,
     git_revision: i32,
+    remote_news: QString,
     building: bool,
     previewing: bool,
     live_build: bool,
@@ -305,6 +355,7 @@ impl Default for WorkspaceRust {
             current_id: 0,
             revision: 0,
             git_revision: 0,
+            remote_news: QString::default(),
             building: false,
             previewing: false,
             live_build: false,
@@ -368,7 +419,7 @@ impl WorkspaceRust {
         self.docs.iter().find(|d| d.id == id)
     }
 
-    fn doc_mut(&mut self, id: i32) -> Option<&mut OpenDoc> {
+    pub(crate) fn doc_mut(&mut self, id: i32) -> Option<&mut OpenDoc> {
         self.docs.iter_mut().find(|d| d.id == id)
     }
 
@@ -396,11 +447,11 @@ impl WorkspaceRust {
 }
 
 impl qobject::Workspace {
-    fn notify(self: Pin<&mut Self>, text: &str, error: bool) {
+    pub(crate) fn notify(self: Pin<&mut Self>, text: &str, error: bool) {
         self.message(&qs(text), error);
     }
 
-    fn bump_revision(mut self: Pin<&mut Self>) {
+    pub(crate) fn bump_revision(mut self: Pin<&mut Self>) {
         let r = *self.revision() + 1;
         self.as_mut().set_revision(r);
     }
@@ -432,7 +483,12 @@ impl qobject::Workspace {
             rust.root = Some(root.clone());
             rust.expanded.clear();
         }
-        self.as_mut().set_root_path(qs(&root.to_string_lossy()));
+        let shown = qs(&root.to_string_lossy());
+        if *self.root_path() == shown {
+            // opened once more: whoever looks at a new project looks again
+            self.as_mut().root_path_changed();
+        }
+        self.as_mut().set_root_path(shown);
         self.as_mut().set_root_url(qs(&paths::to_url(&root)));
         self.as_mut().set_root_name(qs(&name));
         self.as_mut().set_main_file(qs(&main
@@ -635,9 +691,18 @@ impl qobject::Workspace {
             if d.doc.path().is_none() {
                 return false;
             }
-            d.doc
-                .save()
-                .map_err(|e| format!("Could not save {}: {e}", d.doc.path().unwrap().display()))
+            let saved = d.doc.save();
+            // the editor then shows the choice, so the message says what to do
+            saved.map_err(|e| {
+                let path = d.doc.path().unwrap();
+                match path.file_name().filter(|_| d.doc.has_conflict()) {
+                    Some(name) => format!(
+                        "{} changed on disk. Choose a version first.",
+                        name.to_string_lossy()
+                    ),
+                    None => format!("Could not save {}: {e}", path.display()),
+                }
+            })
         };
         match result {
             Ok(()) => {
@@ -647,6 +712,7 @@ impl qobject::Workspace {
                 true
             }
             Err(msg) => {
+                self.as_mut().bump_revision();
                 self.notify(&msg, true);
                 false
             }

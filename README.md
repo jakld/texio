@@ -125,6 +125,13 @@ rm -r ~/.config/texio ~/.cache/texio   # settings and preview cache
   line numbers, also before you save; names of new, changed and deleted files are coloured in
   the project tree and on tabs. texio only reads the repository (with the installed `git`);
   committing and pushing stay in the tool you use for that.
+- **News from the git remote** — when you open a project, texio asks its remote whether the branch
+  has commits you do not have yet and says so in the status bar. Nothing is fetched or pulled.
+  Without a network, or where git would have to ask for a password, nothing happens. Can be
+  switched off in the settings.
+- **Works beside other programs** — files that change on disk, after a `git pull` for example, are
+  read again; the cursor stays in its line and undo brings the old text back. If you have unsaved
+  changes in such a file, texio asks which version you want instead of overwriting either.
 - **Design** — spacing and typography follow the macOS Human Interface Guidelines. Buttons and
   fields are pills, panes are rounded cards; soft shadows and tone separate them, not lines.
   Surfaces are solid (no translucency, no blur, no glass effects). Light and dark appearance.
@@ -249,6 +256,7 @@ TEXIO_SELFTEST=realtime texio <copy-of-tests/fixtures/thesis-project>   # typing
 scripts/selftest-window.sh       # preview in a window of its own
 scripts/selftest-update.sh       # notice of a new version, with a local server as GitHub
 scripts/selftest-git.sh          # marks for changes, in a repository made for the test
+scripts/selftest-remote.sh       # news from the git remote, files changed on disk
 TEXIO_RT_ENGINE=$PWD/target/engine/texpresso-xetex cargo test -p texio-realtime -- --ignored
 TEXIO_BENCH_MAIN=/path/root.tex cargo test -p texio-build --release bench_ -- --ignored --nocapture
 TEXIO_SCREENSHOT=out.png TEXIO_COLOR_SCHEME=dark QT_QPA_PLATFORM=offscreen texio <project>

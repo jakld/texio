@@ -46,6 +46,7 @@ Item {
     Connections {
         target: root.editor
         function onEdited() { countTimer.restart() }
+        function onReplaced() { countTimer.restart() }
     }
     Timer {
         id: countTimer

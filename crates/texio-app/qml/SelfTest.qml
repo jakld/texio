@@ -26,7 +26,7 @@ QtObject {
         // the other suites test the exact preview
         // ("fallback": the thesis suite with the real-time preview on, but without its engine)
         const suite = controller.selfTestSuite
-        controller.realtime = suite.startsWith("realtime") || suite === "fallback"
+        controller.realtime = suite.startsWith("realtime") || suite === "fallback" || suite === "remote:realtime"
         if (suite.startsWith("realtime")) {
             const [, file, line] = controller.selfTestSuite.split(":")
             steps = realtimeSteps(file || "/docs/chapters/figures.tex", Number(line || 3))
@@ -45,6 +45,11 @@ QtObject {
         }
         if (suite === "git") {
             steps = gitSteps()
+            next()
+            return
+        }
+        if (suite.startsWith("remote")) {
+            steps = remoteSteps()
             next()
             return
         }
@@ -751,6 +756,117 @@ QtObject {
             },
             () => {
                 check("lines are unmarked after the commit", marks() === "", marks())
+            }
+        ]
+    }
+
+    // ── New commits at the remote, and files changed by other programs (selftest-remote.sh) ──
+    function remoteSteps() {
+        const e = path => editorPane.editorFor(workspace.idForPath(workspace.rootPath + path))
+        const lineAt = view => {
+            const t = view.textEdit
+            return t.getText(view.lineStart(t.cursorPosition), view.lineEnd(t.cursorPosition))
+        }
+        const type = (view, line, text) => {
+            view.goToLine(line, 1)
+            view.textEdit.insert(view.textEdit.cursorPosition, text)
+            view.flush()
+        }
+        // the script waits for these files
+        const ask = what => {
+            const id = workspace.newFile()
+            workspace.setText(id, "Please " + what + ".\n")
+            workspace.saveAs(id, workspace.rootPath + "/" + what + "-now.tex")
+            workspace.closeTab(id)
+        }
+        const latex = controller.programAvailable("pdflatex")
+        let main, math, mathId, line, top
+        return [
+            () => ({ until: () => workspace.remoteNews.length > 0, timeout: 20000 }),
+            () => {
+                check("new commits are announced", workspace.remoteNews === "origin/main", workspace.remoteNews)
+                controller.checkRemote = false
+                check("switching it off hides the notice", workspace.remoteNews === "")
+                controller.checkRemote = true
+                return { until: () => workspace.remoteNews.length > 0, timeout: 20000 }
+            },
+            () => {
+                check("switching it on asks again", workspace.remoteNews === "origin/main", workspace.remoteNews)
+                mathId = workspace.openFile(workspace.rootPath + "/chapters/math.tex")
+                return 300
+            },
+            () => {
+                main = e("/main.tex")
+                math = e("/chapters/math.tex")
+                type(math, 2, "Mine. \\newpage ")
+                workspace.activate(main.docId)
+                main.goToLine(14, 5)
+                line = lineAt(main)
+                top = main.textEdit.mapToItem(main, 0, main.textEdit.cursorRectangle.y).y
+                return 200
+            },
+            () => {
+                shot("remote")
+                ask("pull")
+                return { until: () => main.textEdit.text.indexOf("From a colleague") >= 0 && workspace.hasConflict(mathId)
+                                     && workspace.remoteNews === "", timeout: 20000 }
+            },
+            () => {
+                check("notice goes away after the pull", workspace.remoteNews === "", workspace.remoteNews)
+                check("cursor stays in its line", lineAt(main) === line && main.cursorLine === 16 && main.cursorColumn === 5,
+                      main.cursorLine + ": " + lineAt(main))
+                const now = main.textEdit.mapToItem(main, 0, main.textEdit.cursorRectangle.y).y
+                check("view stays where it was", Math.abs(now - top) < 2, top + " / " + now)
+                check("text from disk is not unsaved", !workspace.isDirty(main.docId))
+                check("editor and document agree", workspace.text(main.docId).replace(/\r/g, "") === main.textEdit.text)
+                check("text from disk has no marks", main.lineChanges.length === 0, JSON.stringify(main.lineChanges))
+                check("unsaved text is kept", math.textEdit.text.indexOf("Mine. ") >= 0 && workspace.isDirty(mathId))
+                check("a conflict cannot be saved", !window.saveDoc(mathId) && workspace.isDirty(mathId))
+                const builds = workspace.buildState
+                window.build()
+                check("nor built: the choice is shown", workspace.currentId === mathId && !workspace.building, builds)
+                return { until: () => !latex || previewPane.view.pageCount === 2, timeout: 30000 }
+            },
+            () => {
+                // (the chapter names its main file with “% !TEX root = ../main.tex”)
+                check("the preview shows the unsaved text", !latex || previewPane.view.pageCount === 2)
+                shot("conflict")
+                editorPane.conflictResolved(mathId, false)
+                check("mine: the text stays, unsaved", !workspace.hasConflict(mathId) && workspace.isDirty(mathId)
+                      && math.textEdit.text.indexOf("Mine. ") >= 0)
+                check("mine: saving works", window.saveDoc(mathId) && !workspace.isDirty(mathId))
+                type(math, 1, "% unsaved\n")
+                ask("change")
+                return { until: () => workspace.hasConflict(mathId), timeout: 20000 }
+            },
+            () => {
+                editorPane.conflictResolved(mathId, true)
+                check("from disk: the other text is here", math.textEdit.text.indexOf("Theirs again") >= 0
+                      && math.textEdit.text.indexOf("% unsaved") < 0 && !workspace.isDirty(mathId))
+                check("what was mine was really saved", math.textEdit.text.indexOf("Mine. ") >= 0)
+                for (let i = 0; i < 4 && math.textEdit.text.indexOf("% unsaved") < 0; i++)
+                    math.textEdit.undo()
+                check("undo brings the unsaved text back", math.textEdit.text.indexOf("% unsaved") >= 0)
+                math.flush()
+                check("which is unsaved again", workspace.isDirty(mathId) && !workspace.hasConflict(mathId))
+                return 100
+            },
+            () => {
+                workspace.closeTab(mathId)
+                if (!latex) {
+                    console.log("INFO no LaTeX here: preview not tested")
+                    index = steps.length
+                    return 0
+                }
+                return { until: () => !workspace.previewing && previewPane.view.pageCount === 2, timeout: 30000 }
+            },
+            () => {
+                ask("commit")
+                return { until: () => previewPane.view.pageCount === 3, timeout: 30000 }
+            },
+            () => {
+                check("a new commit reaches the preview, though the file is not open", previewPane.view.pageCount === 3,
+                      String(previewPane.view.pageCount))
             }
         ]
     }

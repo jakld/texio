@@ -34,6 +34,8 @@ pub mod qobject {
         #[qproperty(bool, preview_detached, cxx_name = "previewDetached")]
         /// Look for new versions (see update_ops.rs).
         #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
+        /// Ask the git remote of a project for new commits when it is opened.
+        #[qproperty(bool, check_remote, cxx_name = "checkRemote")]
         /// A newer version to tell the user about, or "".
         #[qproperty(QString, available_update, cxx_name = "availableUpdate")]
         /// Dev aid: when set (env `TEXIO_SCREENSHOT`), QML saves a window capture there and quits.
@@ -97,6 +99,7 @@ pub struct AppControllerRust {
     exact_delay_ms: i32,
     preview_detached: bool,
     check_updates: bool,
+    check_remote: bool,
     available_update: QString,
     screenshot_path: QString,
     startup_path: QString,
@@ -154,6 +157,7 @@ impl Default for AppControllerRust {
             exact_delay_ms: settings.exact_delay_ms.min(10_000) as i32,
             preview_detached: settings.preview_detached,
             check_updates: settings.check_updates,
+            check_remote: settings.check_remote,
             available_update: crate::update_ops::to_announce(&settings),
             screenshot_path: QString::from(
                 std::env::var("TEXIO_SCREENSHOT")
@@ -216,6 +220,7 @@ impl qobject::AppController {
             exact_delay_ms: (*self.exact_delay_ms()).clamp(300, 10_000) as u64,
             preview_detached: *self.preview_detached(),
             check_updates: *self.check_updates(),
+            check_remote: *self.check_remote(),
             ..on_disk
         };
         match settings.save(&path) {
