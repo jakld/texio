@@ -387,7 +387,8 @@ impl WorkspaceRust {
             && let Some(path) = d.doc.path()
             && let Some(root) = resolve_root(path, &d.doc.text().to_string())
         {
-            return Some(root);
+            // “../main.tex” seen from a chapter: one file has one path here
+            return Some(paths::canonical(&root));
         }
         let main = self.main_file.to_string();
         (!main.is_empty()).then(|| PathBuf::from(main))
