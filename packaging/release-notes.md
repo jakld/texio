@@ -1,8 +1,15 @@
 A preview release of texio, a LaTeX editor with a preview that follows you while you type.
 
-**New in 0.1.3:** the preview can have a window of its own, for a second screen. The button at the top
-right of the preview, or Ctrl+Shift+P, moves it out and back. texio also has a new icon; if you set the
-AppImage up as an app, repeat step 3 of the guide to see it in the menu.
+**New in 0.1.4:**
+
+- When you open a project, texio tells you if its git remote has commits you do not have yet. It only
+  asks; pulling stays with you.
+- Open files that change on disk, after a `git pull` for example, are read again. Until now texio kept
+  the old text and could overwrite the new one when saving. If you have unsaved changes in such a file,
+  you choose which version to keep.
+- Fixed: the exact preview left out unsaved text in chapters that start with `% !TEX root = ../main.tex`.
+
+**What texio does:**
 
 - **Real-time preview** (Linux): every keystroke is on the page within about 0.15 s, also in long
   documents. When you pause, the exact pages of your own TeX engine take over.
