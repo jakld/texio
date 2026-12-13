@@ -809,7 +809,7 @@ QtObject {
                 shot("remote")
                 ask("pull")
                 return { until: () => main.textEdit.text.indexOf("From a colleague") >= 0 && workspace.hasConflict(mathId)
-                                     && workspace.remoteNews === "", timeout: 20000 }
+                                     && workspace.remoteNews === "" && main.lineChanges.length === 0, timeout: 20000 }
             },
             () => {
                 check("notice goes away after the pull", workspace.remoteNews === "", workspace.remoteNews)

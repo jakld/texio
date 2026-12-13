@@ -95,10 +95,10 @@ impl qobject::Workspace {
         };
         let qt = self.qt_thread();
         std::thread::spawn(move || {
+            // Pulled meanwhile? Before the rest, so that the notice does not go before the marks.
+            let outdated = ahead.filter(|a| !a.still(&folder));
             let status = Status::of(&folder);
             base.update(&open, &folder, status.head.clone());
-            // pulled meanwhile?
-            let outdated = ahead.filter(|a| !a.still(&folder));
             let _ = qt.queue(move |mut obj| {
                 if outdated.is_some() && obj.rust().git.ahead == outdated {
                     obj.as_mut().set_ahead(None);
