@@ -21,6 +21,14 @@ pub fn from_qml(s: &str) -> PathBuf {
     PathBuf::from(percent_decode(&rest))
 }
 
+/// `path`, with `.tex` added if the name has no ending.
+pub fn with_tex_ending(path: &Path) -> PathBuf {
+    match path.extension() {
+        Some(_) => path.to_path_buf(),
+        None => path.with_extension("tex"),
+    }
+}
+
 /// The real path of a file that exists, as it is usually written. Windows answers with
 /// `\\?\C:\…`; git, TeX and URLs cannot deal with that, and `/` separates nothing in it.
 pub fn canonical(path: &Path) -> PathBuf {
@@ -91,6 +99,14 @@ mod tests {
         assert_eq!(plain(r"\\?\UNC\host\share\x"), r"\\host\share\x");
         assert_eq!(plain(r"\\?\Volume{1}\x"), r"\\?\Volume{1}\x");
         assert_eq!(plain(r"C:\x"), r"C:\x");
+    }
+
+    #[test]
+    fn adds_a_missing_ending() {
+        let with = |s| with_tex_ending(Path::new(s)).to_string_lossy().into_owned();
+        assert_eq!(with("/a.b/intro"), "/a.b/intro.tex");
+        assert_eq!(with("/a/refs.bib"), "/a/refs.bib");
+        assert_eq!(with("/a/intro.tex"), "/a/intro.tex");
     }
 
     #[test]

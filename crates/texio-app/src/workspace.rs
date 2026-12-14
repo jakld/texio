@@ -153,6 +153,22 @@ pub mod qobject {
         #[cxx_name = "saveAs"]
         fn save_as(self: Pin<&mut Workspace>, id: i32, path: &QString) -> bool;
 
+        /// The path a file chosen in “Save As” is saved to: with an ending.
+        #[qinvokable]
+        #[cxx_name = "saveTarget"]
+        fn save_target(self: &Workspace, chosen: &QString) -> QString;
+
+        /// Whether that is another file than the one chosen and exists: nobody asked then
+        /// whether it may be replaced.
+        #[qinvokable]
+        #[cxx_name = "replacesUnasked"]
+        fn replaces_unasked(self: &Workspace, chosen: &QString) -> bool;
+
+        /// Where “Save As” starts: the file of the tab, or its name in the project folder.
+        #[qinvokable]
+        #[cxx_name = "saveSuggestion"]
+        fn save_suggestion(self: &Workspace, id: i32) -> QString;
+
         /// Saves every dirty tab that has a path; returns false if any could not be saved.
         #[qinvokable]
         #[cxx_name = "saveAll"]
@@ -742,6 +758,25 @@ impl qobject::Workspace {
                 false
             }
         }
+    }
+
+    pub fn save_target(&self, chosen: &QString) -> QString {
+        let target = paths::with_tex_ending(&paths::from_qml(&chosen.to_string()));
+        qs(&target.to_string_lossy())
+    }
+
+    pub fn replaces_unasked(&self, chosen: &QString) -> bool {
+        let chosen = paths::from_qml(&chosen.to_string());
+        let target = paths::with_tex_ending(&chosen);
+        target != chosen && target.exists()
+    }
+
+    pub fn save_suggestion(&self, id: i32) -> QString {
+        let file = self.rust().doc(id).and_then(|d| match d.doc.path() {
+            Some(path) => Some(path.to_path_buf()),
+            None => Some(self.rust().root.as_ref()?.join(d.untitled.as_ref()?)),
+        });
+        file.map(|f| qs(&paths::to_url(&f))).unwrap_or_default()
     }
 
     pub fn save_all(mut self: Pin<&mut Self>) -> bool {

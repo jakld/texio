@@ -42,3 +42,7 @@ linuxdeploy-x86_64.AppImage \
   --icon-filename io.github.jakld.texio \
   --plugin qt \
   --output appimage
+
+# the file dialogs of the desktop come through it (see main.rs)
+test -e "$APPDIR/usr/plugins/platformthemes/libqxdgdesktopportal.so" ||
+  { echo "Qt's desktop portal plugin is missing in the AppImage" >&2; exit 1; }

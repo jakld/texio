@@ -133,8 +133,7 @@ ApplicationWindow {
             return false
         editorPane.flush(id)
         if (!workspace.hasPath(id)) {
-            saveAsDialog.docId = id
-            saveAsDialog.open()
+            saveAsDialog.ask(id)
             return false
         }
         const ok = workspace.save(id)
@@ -147,8 +146,7 @@ ApplicationWindow {
         if (id <= 0)
             return
         editorPane.flush(id)
-        saveAsDialog.docId = id
-        saveAsDialog.open()
+        saveAsDialog.ask(id)
     }
 
     function requestCloseTab(id) {
@@ -371,11 +369,42 @@ ApplicationWindow {
         title: qsTr("Save As")
         fileMode: FileDialog.SaveFile
         currentFolder: workspace.rootUrl
-        defaultSuffix: "tex"
+        // Other systems add it after they asked whether to replace a file; see onAccepted.
+        defaultSuffix: Qt.platform.os === "windows" ? "tex" : ""
         nameFilters: [qsTr("LaTeX (*.tex)"), qsTr("BibTeX (*.bib)"), qsTr("All files (*)")]
-        onAccepted: {
-            if (workspace.saveAs(docId, selectedFile.toString()))
+        function ask(id) {
+            docId = id
+            const suggestion = workspace.saveSuggestion(id)
+            if (suggestion.length > 0)
+                selectedFile = suggestion
+            open()
+        }
+        function save(path) {
+            if (workspace.saveAs(docId, path))
                 window.statusText = qsTr("Saved %1").arg(workspace.tabTitle(docId))
+        }
+        onAccepted: {
+            const chosen = selectedFile.toString()
+            const target = workspace.saveTarget(chosen)
+            if (!workspace.replacesUnasked(chosen)) {
+                save(target)
+                return
+            }
+            replaceDialog.target = target
+            replaceDialog.text = qsTr("%1 already exists. Replace it?").arg(workspace.displayPath(target))
+            replaceDialog.open()
+        }
+    }
+
+    MessageDialog {
+        id: replaceDialog
+        property string target: ""
+        title: qsTr("Replace file")
+        informativeText: qsTr("Its contents will be overwritten.")
+        buttons: MessageDialog.Yes | MessageDialog.No
+        onButtonClicked: (button, role) => {
+            if (button === MessageDialog.Yes)
+                saveAsDialog.save(target)
         }
     }
 

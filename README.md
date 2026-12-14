@@ -138,7 +138,8 @@ rm -r ~/.config/texio ~/.cache/texio   # settings and preview cache
 - **Update notice** — once a day texio asks GitHub for the latest release and mentions a newer one
   in the status bar; a click opens its page. Nothing about you or your documents is sent, nothing
   is installed by itself, and the check can be switched off in the settings.
-- **Linux and Windows** — native on both, with the title bar of the system.
+- **Linux and Windows** — native on both, with the title bar and the file dialogs of the system
+  (on Linux through the desktop portal: Files in GNOME, the KDE dialog in Plasma).
 
 ### Keyboard shortcuts
 
@@ -191,7 +192,7 @@ cd texio
 sudo apt install qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qmake6 \
   qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates \
   qml6-module-qtquick-dialogs qml6-module-qtquick-pdf \
-  qt6-svg-plugins libgl-dev
+  qt6-svg-plugins qt6-xdgdesktopportal-platformtheme libgl-dev
 ```
 
 **Windows** — install Qt 6.8 (MSVC 2022 64-bit) with the Qt Online Installer or

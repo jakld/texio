@@ -14,7 +14,23 @@ mod workspace;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
 
+/// File dialogs are those of the desktop (Files in GNOME, Dolphin's in KDE): asks Qt to get them
+/// through the desktop portal, which it does not do by itself everywhere. Without a portal, or
+/// without Qt's plugin for it, everything is as before.
+#[cfg(target_os = "linux")]
+fn use_desktop_dialogs() {
+    const THEME: &str = "QT_QPA_PLATFORMTHEME";
+    // somebody's own choice counts
+    if std::env::var_os(THEME).is_none_or(|v| v.is_empty()) {
+        // SAFETY: called first in `main`, there are no other threads yet.
+        unsafe { std::env::set_var(THEME, "xdgdesktopportal") };
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    use_desktop_dialogs();
+
     // Our controls are built on the unstyled "Basic" style; it must be set before QML loads.
     QQuickStyle::set_style(&QString::from("Basic"));
 
