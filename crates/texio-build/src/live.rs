@@ -226,8 +226,11 @@ fn prepare_shadow(
     Ok(input)
 }
 
-/// Dumps the preamble of `input` into `fmt_dir/<key>.fmt` unless it exists or failed before.
+/// Dumps the preamble of `input` into `fmt_dir/<key>/` unless it exists or failed before.
 /// Returns the format path (without extension) when usable.
+///
+/// The engine writes into a folder of its own: when it is stopped halfway, no half format is
+/// left where the next run would take it for a finished one.
 #[allow(clippy::too_many_arguments)]
 fn ensure_format(
     spec: &LiveSpec,
@@ -257,7 +260,9 @@ fn ensure_format(
     if failed.exists() {
         return None;
     }
-    let _ = std::fs::create_dir_all(&key_dir);
+    let new_dir = key_dir.join("new");
+    let _ = std::fs::remove_dir_all(&new_dir);
+    let _ = std::fs::create_dir_all(&new_dir);
     let started = Instant::now();
     let engine = spec.engine.binary();
     let req = BuildRequest {
@@ -265,7 +270,7 @@ fn ensure_format(
         mode: BuildMode::Live,
         main: input.to_path_buf(),
         cwd: base.to_path_buf(),
-        out_dir: key_dir.clone(),
+        out_dir: new_dir.clone(),
         jobname: Some(job.clone()),
         extra_args: vec![],
         env: env.to_vec(),
@@ -274,17 +279,21 @@ fn ensure_format(
         "-ini".to_string(),
         "-interaction=nonstopmode".into(),
         format!("-jobname={job}"),
-        format!("-output-directory={}", key_dir.display()),
+        format!("-output-directory={}", new_dir.display()),
         format!("&{engine}"),
         "mylatexformat.ltx".into(),
         input.display().to_string(),
     ];
     let out = runner::run_program(&req, engine, &args, cancel);
     *took = Some(started.elapsed());
+    let made = !out.cancelled
+        && out.exit_ok
+        && std::fs::rename(new_dir.join(format!("{job}.fmt")), &fmt).is_ok();
+    let _ = std::fs::remove_dir_all(&new_dir);
     if out.cancelled {
         return None;
     }
-    if out.exit_ok && fmt.is_file() {
+    if made {
         // Keep only the newest few formats.
         if let Ok(entries) = std::fs::read_dir(fmt_dir) {
             let mut dirs: Vec<_> = entries
@@ -300,7 +309,6 @@ fn ensure_format(
         Some(stem)
     } else {
         let _ = std::fs::write(&failed, out.log);
-        let _ = std::fs::remove_file(&fmt);
         None
     }
 }
@@ -396,8 +404,8 @@ pub fn run_scope(spec: &LiveSpec, scope: &Scope, cancel: &AtomicBool) -> LiveOut
     )];
 
     let mut format_time = None;
-    let fmt = plan.as_ref().and_then(|plan| {
-        let key = plan.format_key(&main_text, spec.engine, &read);
+    let mut make_format = || {
+        let key = plan.as_ref()?.format_key(&main_text, spec.engine, &read);
         ensure_format(
             spec,
             &key,
@@ -408,7 +416,8 @@ pub fn run_scope(spec: &LiveSpec, scope: &Scope, cancel: &AtomicBool) -> LiveOut
             cancel,
             &mut format_time,
         )
-    });
+    };
+    let mut fmt = make_format();
 
     let mut req = BuildRequest {
         engine: spec.engine,
@@ -421,7 +430,7 @@ pub fn run_scope(spec: &LiveSpec, scope: &Scope, cancel: &AtomicBool) -> LiveOut
             .as_ref()
             .map(|f| vec![format!("-fmt={}", f.display())])
             .unwrap_or_default(),
-        env,
+        env: env.clone(),
     };
     if spec.engine == Engine::Tectonic {
         // Tectonic has no TEXINPUTS; it searches extra directories given with -Z search-path.
@@ -436,9 +445,33 @@ pub fn run_scope(spec: &LiveSpec, scope: &Scope, cancel: &AtomicBool) -> LiveOut
     let mut passes = 0;
     let mut build;
     let mut format_used = fmt.is_some();
+    let mut remade = false;
+    let log = out_dir.join(format!("{job}.log"));
     loop {
         let before = hash_file(&aux);
+        let _ = std::fs::remove_file(&log);
         build = runner::run(&req, cancel);
+        // An engine that cannot load the format stops before it opens its log: the file is
+        // damaged or from another version of TeX. It is made again, once.
+        if let Some(f) = fmt.clone()
+            && format_used
+            && !build.cancelled
+            && build.spawn_error.is_none()
+            && !log.exists()
+        {
+            let _ = std::fs::remove_file(f.with_extension("fmt"));
+            if remade {
+                let _ = std::fs::write(f.with_extension("failed"), &build.log);
+            }
+            remade = true;
+            fmt = make_format();
+            format_used = fmt.is_some();
+            req.extra_args = fmt
+                .as_ref()
+                .map(|f| vec![format!("-fmt={}", f.display())])
+                .unwrap_or_default();
+            continue;
+        }
         passes += 1;
         // A format that loads but then breaks the run (rare) is dropped for this preamble.
         // (A failed region run says nothing about the format.)
@@ -518,6 +551,51 @@ mod tests {
             Some(1)
         );
         assert_eq!(pages_from_log("No pages of output."), None);
+    }
+
+    #[test]
+    fn a_format_is_whole_or_made_again() {
+        if find_program("pdflatex").is_none() || find_program("kpsewhich").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let spec = LiveSpec {
+            engine: Engine::Pdflatex,
+            main: fixture_copy(dir.path()).join("main.tex"),
+            cache_dir: dir.path().join("cache"),
+            buffers: vec![],
+            use_format: true,
+        };
+        let formats = || -> Vec<PathBuf> {
+            std::fs::read_dir(dir.path().join("cache/fmt"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+                .map(|e| e.path())
+                .collect()
+        };
+        // stopped while the preamble is dumped: nothing is left
+        assert!(run_live(&spec, &AtomicBool::new(true)).build.cancelled);
+        assert_eq!(formats(), Vec::<PathBuf>::new());
+
+        assert!(run_live(&spec, &AtomicBool::new(false)).format_used);
+        let [fmt] = &formats()[..] else {
+            panic!("one format: {:?}", formats())
+        };
+        // a damaged one, as older versions could leave it, is replaced
+        let whole = std::fs::read(fmt).unwrap();
+        std::fs::write(fmt, &whole[..whole.len() / 3]).unwrap();
+        let seeds = dir.path().join("cache/live");
+        let scope = Scope::Region {
+            start: None,
+            seeds: &seeds,
+        };
+        let out = run_scope(&spec, &scope, &AtomicBool::new(false));
+        assert!(out.build.pdf.is_some(), "{}", out.build.log);
+        assert!(out.format_used && out.format_time.is_some());
+        // (not the same size: it names the folder it was made from)
+        assert!(std::fs::metadata(fmt).unwrap().len() > whole.len() as u64 / 2);
     }
 
     #[test]
