@@ -60,6 +60,11 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.5" date="2026-12-14">
+      <description>
+        <p>On Linux, files are opened and saved with the dialogs of the desktop, and the preview no longer gets stuck after an interrupted update.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-13">
       <description>
         <p>Tells when the git remote has new commits, and follows files that change on disk without losing unsaved text.</p>

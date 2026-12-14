@@ -1,13 +1,12 @@
 A preview release of texio, a LaTeX editor with a preview that follows you while you type.
 
-**New in 0.1.4:**
+**New in 0.1.5:**
 
-- When you open a project, texio tells you if its git remote has commits you do not have yet. It only
-  asks; pulling stays with you.
-- Open files that change on disk, after a `git pull` for example, are read again. Until now texio kept
-  the old text and could overwrite the new one when saving. If you have unsaved changes in such a file,
-  you choose which version to keep.
-- Fixed: the exact preview left out unsaved text in chapters that start with `% !TEX root = ../main.tex`.
+- Linux: files and folders are opened and saved with the dialogs of your desktop, in GNOME those of
+  Files.
+- “Save As” suggests a name, and asks before a name typed without `.tex` replaces a file.
+- Fixed: the preview could keep showing old pages if it was interrupted while it prepared the
+  preamble, by a full build for example. Damaged files from earlier versions are repaired.
 
 **What texio does:**
 

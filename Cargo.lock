@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "texio-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "cxx",
@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "texio-build"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "png",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "texio-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ropey",
  "serde",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "texio-realtime"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "rustix",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "texio-synctex"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "flate2",
  "thiserror 2.0.21",
